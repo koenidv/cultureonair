@@ -213,7 +213,8 @@ public class DeezerController : MonoBehaviour
 
     private IEnumerator ValidatePreviewUrl(string url, Action<bool> callback)
     {
-        using (UnityWebRequest request = UnityWebRequest.Head(url))
+        string proxiedUrl = $"https://with.koeni.dev/cors/{Uri.EscapeDataString(url)}";
+        using (UnityWebRequest request = UnityWebRequest.Head(proxiedUrl))
         {
             request.timeout = 2;
             yield return request.SendWebRequest();

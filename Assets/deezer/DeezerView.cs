@@ -204,7 +204,8 @@ public class DeezerView : MonoBehaviour
 
     private IEnumerator StreamAudioFromUrl(string url, int index, Action onFinishedLoading, Action onAudioCompleted)
     {
-        using (UnityWebRequest www = UnityWebRequestMultimedia.GetAudioClip(url, AudioType.MPEG))
+        string proxiedUrl = $"https://with.koeni.dev/cors/{Uri.EscapeDataString(url)}";
+        using (UnityWebRequest www = UnityWebRequestMultimedia.GetAudioClip(proxiedUrl, AudioType.MPEG))
         {
             yield return www.SendWebRequest();
 
@@ -212,7 +213,7 @@ public class DeezerView : MonoBehaviour
 
             if (www.result == UnityWebRequest.Result.ConnectionError || www.result == UnityWebRequest.Result.ProtocolError)
             {
-                Debug.LogError($"Error streaming audio from {url}: {www.error} (Response Code: {www.responseCode})");
+                Debug.LogError($"Error streaming audio from {url} (proxied): {www.error} (Response Code: {www.responseCode})");
                 RemoveBrokenSong(index);
                 if (index < songsAndListItems.Count) PlayPreview(index);
                 else onAudioCompleted?.Invoke();
@@ -222,7 +223,7 @@ public class DeezerView : MonoBehaviour
                 string contentType = www.GetResponseHeader("Content-Type");
                 if (string.IsNullOrEmpty(contentType) || !contentType.ToLower().Contains("audio"))
                 {
-                    Debug.LogError($"Invalid content type for audio stream from {url}: {contentType}. Expected audio/mpeg.");
+                    Debug.LogError($"Invalid content type for proxied audio stream from {url}: {contentType}. Expected audio/mpeg.");
                     RemoveBrokenSong(index);
                     if (index < songsAndListItems.Count) PlayPreview(index);
                     else onAudioCompleted?.Invoke();
@@ -233,7 +234,7 @@ public class DeezerView : MonoBehaviour
                 AudioClip audioClip = DownloadHandlerAudioClip.GetContent(www);
                 if (audioClip == null)
                 {
-                    Debug.LogError($"Failed to create AudioClip from {url}");
+                    Debug.LogError($"Failed to create AudioClip from proxied {url}");
                     RemoveBrokenSong(index);
                     if (index < songsAndListItems.Count) PlayPreview(index);
                     else onAudioCompleted?.Invoke();
