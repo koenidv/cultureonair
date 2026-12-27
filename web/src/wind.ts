@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Flight } from './flight'
 
-const COUNT = 64, AHEAD = 46, BEHIND = 26, REACH = 34
+const COUNT = 64, AHEAD = 26, BEHIND = 40, REACH = 34
 const SHUTTER = 0.15 // seconds of travel each streak spans
 
 /**
