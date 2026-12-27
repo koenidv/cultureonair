@@ -11,6 +11,7 @@ import { Notes } from './notes'
 import { Input } from './input'
 import { Radio } from './radio'
 import { UI } from './ui'
+import { Resolution } from './resolution'
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement
 const radio = new Radio()
@@ -26,7 +27,6 @@ async function boot() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace // shaders already write display colours
   const small = ui.touch || renderer.capabilities.maxTextureSize < 4096
-  let ratio = Math.min(devicePixelRatio, small ? 1.75 : 2)
 
   const bin = (name: string) => fetch(`./planet/${name}`).then((r) => {
     if (!r.ok) throw new Error(`${name}: ${r.status}`)
@@ -37,7 +37,7 @@ async function boot() {
     const t = await loader.loadAsync(`./planet/${name}${small ? '_2k' : ''}.webp`)
     t.colorSpace = THREE.NoColorSpace
     t.wrapS = THREE.RepeatWrapping
-    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+    t.anisotropy = Math.min(small ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
     return t
   }
   const [color, shape, relief, props, ids, outlines] = await Promise.all([
@@ -47,14 +47,14 @@ async function boot() {
 
   const countries = new CountryMap(ids)
   const scene = new THREE.Scene()
-  const terrain = new Terrain({ color, shape, relief }, countries)
+  const terrain = new Terrain({ color, shape, relief }, countries, small)
   const borders = new Borders(outlines, shape)
-  const scenery = new Props(props, small ? 0.6 : 1)
+  const scenery = new Props(props, small), clouds = new Clouds()
   const start = params.get('at')?.split(',').map(Number)
   const flight = new Flight({ lat: start?.[0] ?? 38.72, lon: start?.[1] ?? -9.35 }, start?.[2] ?? 48) // over Lisbon
   if (start?.[3]) flight.elevation = start[3]
   const chase = new ChaseCamera(flight), notes = new Notes(), wind = new Wind(), grid = new ChunkGrid()
-  scene.add(createSky(), terrain.group, borders.group, scenery.group, new Clouds().group, flight.object, notes.group, wind.mesh)
+  scene.add(createSky(), terrain.group, borders.group, scenery.group, clouds.group, flight.object, notes.group, wind.mesh)
 
   const input = new Input(canvas)
   input.onDrag = (dx) => chase.orbit(dx)
@@ -111,9 +111,9 @@ async function boot() {
     hovered = tuned // whatever was on offer is asked again after the break
   }
 
+  const resolution = new Resolution(small)
   const resize = () => {
-    renderer.setPixelRatio(ratio)
-    renderer.setSize(innerWidth, innerHeight, false)
+    renderer.setDrawingBufferSize(innerWidth, innerHeight, resolution.ratio)
     chase.camera.aspect = innerWidth / innerHeight
     chase.camera.updateProjectionMatrix()
   }
@@ -122,7 +122,7 @@ async function boot() {
 
   // The key light follows the camera from behind its left shoulder, so it is a bright morning wherever you fly.
   const side = new THREE.Vector3(), key = new THREE.Vector3()
-  let last = performance.now(), slow = 0
+  let last = performance.now()
   const frame = (now: number) => {
     const raw = (now - last) / 1000, dt = Math.min(raw, 0.05)
     last = now
@@ -141,17 +141,18 @@ async function boot() {
     grid.update(chase.camera)
     terrain.update(grid, dt, flight.elevation, radio.state === 'playing' ? 1 : 0)
     scenery.update(grid)
-    borders.update(dt)
+    clouds.update(grid)
+    borders.update(dt, grid)
     radio.wind(flight.boost)
     notes.update(dt, radio.state === 'playing', flight.object, flight.up)
     ui.frame(flight.heading, hovered ? byId(hovered).c_name : '')
     renderer.render(scene, chase.camera)
 
-    // Trade resolution for smoothness on slower machines.
-    if (raw < 0.25) slow = raw > 1 / 42 ? slow + 1 : Math.max(0, slow - 1)
-    if (slow > 50 && ratio > 1) { ratio = Math.max(1, ratio * 0.8); slow = 0; resize() }
+    if (resolution.watch(raw)) resize()
   }
+  await renderer.compileAsync(scene, chase.camera) // no hiccups when something appears for the first time
+  last = performance.now()
   renderer.setAnimationLoop(frame)
   ui.ready()
-  if (import.meta.env.DEV) Object.assign(window, { game: { flight, chase, radio, renderer, input, tune } })
+  if (import.meta.env.DEV) Object.assign(window, { game: { flight, chase, radio, renderer, scene, input, tune } })
 }

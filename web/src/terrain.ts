@@ -1,13 +1,13 @@
 import * as THREE from 'three'
 import { CHUNKS, ChunkGrid, FACES, HEIGHT_MAX, RADIUS, shared } from './world'
-import { atmosphere, noise } from './shaders'
+import { atmosphere, noise, noiseTexture } from './shaders'
 import type { CountryMap } from './countries'
 
 /** Chunks closer than `distance` get `cells`² quads. */
 const LODS = [
-  { distance: 190, cells: 64 },
-  { distance: 420, cells: 28 },
-  { distance: Infinity, cells: 8 },
+  { distance: 310, cells: 64 },
+  { distance: 540, cells: 36 },
+  { distance: Infinity, cells: 12 },
 ]
 const RING_TIME = 1.6
 
@@ -62,14 +62,15 @@ void main(){
   vec2 gx = vec2(dFdx(uv.x), dFdx(alt)), gy = vec2(dFdy(uv.x), dFdy(alt));
   vec2 dx = vec2(abs(gx.x)<abs(gx.y)?gx.x:gx.y, dFdx(uv.y));
   vec2 dy = vec2(abs(gy.x)<abs(gy.y)?gy.x:gy.y, dFdy(uv.y));
+  float soft = 1.+1.2*smoothstep(380., 760., dist)*smoothstep(1500., 800., dist); // distant ground is read from blurrier mip levels
   vec3 shape = textureGrad(uShape, uv, dx, dy).rgb;
-  vec3 relief = textureGrad(uRelief, uv, dx, dy).rgb;
-  vec3 land = textureGrad(uColor, uv, dx, dy).rgb;
+  vec3 relief = textureGrad(uRelief, uv, dx*soft, dy*soft).rgb;
+  vec3 land = textureGrad(uColor, uv, dx*soft, dy*soft).rgb;
 
   float px = length(fwidth(p));                     // world units per pixel
   float near = smoothstep(2.2, .5, px);             // fade fine detail with distance
   float coast = (shape.r*2.-1.)*1.5*DEG;            // signed distance to shore in units
-  coast += (vnoise(p*.55)-.5)*1.3*near + (vnoise(p*1.9)-.5)*.4*near;
+  if (near > 0.) coast += (vnoise(p*.55)-.5)*1.3*near + (vnoise(p*1.9)-.5)*.4*near;
   float aa = max(px*.8, .06);
 
   vec3 up = dir;
@@ -118,28 +119,37 @@ void main(){
   float swell = fbm(p*.05+vec3(0.,uTime*.03,uTime*.02));
   sea *= 1.+(smoothstep(.5,.54,swell)-.5)*.045;
   // ripples: thin moving strokes, broken up so they read as hand drawn
-  float w1 = vnoise(p*vec3(.24,.62,.24)+vec3(uTime*.12,uTime*.16,0.));
-  float stroke = smoothstep(.035,.012,abs(w1-.5))*smoothstep(.52,.70,vnoise(p*.16-uTime*.05));
-  sea = mix(sea, vec3(.86,.98,1.), stroke*.42*smoothstep(1.,.25,px));
+  if (px < 1.) {
+    float w1 = vnoise(p*vec3(.24,.62,.24)+vec3(uTime*.12,uTime*.16,0.));
+    float stroke = smoothstep(.035,.012,abs(w1-.5))*smoothstep(.52,.70,vnoise(p*.16-uTime*.05));
+    sea = mix(sea, vec3(.86,.98,1.), stroke*.42*smoothstep(1.,.25,px));
+  }
   // shore foam: one solid line and two travelling rings
-  float wob = (vnoise(p*.7+uTime*.2)-.5)*1.1*near;
+  if (off < 10.) {
+  float wob = near > 0. ? (vnoise(p*.7+uTime*.2)-.5)*1.1*near : 0.;
   float foam = smoothstep(.95+aa,.95-aa, off+wob*.7);
   float travel = off*.36-uTime*.32+wob*.5;
   float ring = abs(fract(travel)-.5)/.36;
   float fade = smoothstep(9.,1.5,off);
   foam = max(foam, smoothstep(.30*fade+aa*.6, .30*fade-aa*.6, ring)*fade*.55*smoothstep(4.,1.2,px)*step(.02,fade));
   sea = mix(sea, vec3(1.), foam);
+  }
   // glitter
   vec3 view = normalize(cameraPosition-vPos);
-  vec3 wn = normalize(up + (vec3(vnoise(p*.9+uTime*.5),vnoise(p*.9+9.-uTime*.4),vnoise(p*.9+21.+uTime*.3))-.5)*.32*smoothstep(.8,.2,px));
-  float spec = max(dot(wn, normalize(uSun+view)),0.);
-  sea += (smoothstep(.990,.996,spec)*.45*smoothstep(.42,.16,px) + pow(spec,40.)*.12);
+  vec3 halfway = normalize(uSun+view);
+  if (dot(up, halfway) > .84) {
+    vec3 wn = up;
+    if (px < .8) wn = normalize(up + (mix(noise4(p*.9+uTime*.5).gba, noise4(p*.9+9.-uTime*.4).gba, .5)-.5)*.42*smoothstep(.8,.2,px));
+    float spec = max(dot(wn, halfway),0.);
+    sea += smoothstep(.990,.996,spec)*.45*smoothstep(.42,.16,px) + pow(spec,40.)*.12;
+  }
   // drifting ice near the poles
   float lat = abs(dir.y);
-  float floes = smoothstep(.0,.03, vnoise(p*.13+4.)*.62+vnoise(p*.5+uTime*.01)*.3 - mix(.98,.37,smoothstep(.95,.998,lat)));
-  float floeEdge = smoothstep(-.05,.0, vnoise(p*.13+4.)*.62+vnoise(p*.5+uTime*.01)*.3 - mix(.98,.37,smoothstep(.95,.998,lat)));
-  sea = mix(sea, vec3(.62,.88,.96), floeEdge*.8);
-  sea = mix(sea, vec3(.955,.985,1.), floes);
+  if (lat > .95) {
+    float floe = vnoise(p*.13+4.)*.62+vnoise(p*.5+uTime*.01)*.3 - mix(.98,.37,smoothstep(.95,.998,lat));
+    sea = mix(sea, vec3(.62,.88,.96), smoothstep(-.05,.0,floe)*.8);
+    sea = mix(sea, vec3(.955,.985,1.), smoothstep(.0,.03,floe));
+  }
   }
 
   vec3 col = mix(sea, lit, smoothstep(-aa, aa, coast));
@@ -192,9 +202,10 @@ export class Terrain {
   readonly material: THREE.ShaderMaterial
   private meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]
 
-  constructor(maps: { color: THREE.Texture; shape: THREE.Texture; relief: THREE.Texture }, countries: CountryMap) {
+  constructor(maps: { color: THREE.Texture; shape: THREE.Texture; relief: THREE.Texture }, countries: CountryMap, small: boolean) {
     this.material = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
+      defines: small ? { LITE: 1 } : {},
       vertexShader,
       fragmentShader,
       uniforms: {
@@ -202,6 +213,7 @@ export class Terrain {
         uColor: { value: maps.color },
         uShape: { value: maps.shape },
         uRelief: { value: maps.relief },
+        uNoise: { value: noiseTexture() },
         uCountries: { value: countries.texture() },
         uSelected: { value: 0 },
         uPulse: { value: 99 },
@@ -211,11 +223,12 @@ export class Terrain {
     })
     const max = 6 * CHUNKS * CHUNKS
     this.meshes = LODS.map(({ cells }) => {
-      const g = gridGeometry(cells)
+      const g = gridGeometry(small ? Math.ceil(cells * 0.65) : cells)
       for (const name of ['aN', 'aU', 'aV', 'aCell'])
         g.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage))
       const mesh = new THREE.Mesh(g, this.material)
       mesh.frustumCulled = false
+      mesh.renderOrder = 1 // after everything that stands on it, so hidden ground is never shaded
       this.group.add(mesh)
       return mesh
     })
@@ -232,7 +245,7 @@ export class Terrain {
     u.uAltitude.value = altitude
     u.uSignal.value += (signal - u.uSignal.value) * Math.min(1, dt * 2)
     const counts = LODS.map(() => 0)
-    for (const i of grid.visible) {
+    for (const i of [...grid.visible].sort((a, b) => grid.chunks[a].distance - grid.chunks[b].distance)) { // near to far
       const c = grid.chunks[i], lod = LODS.findIndex((l) => c.distance < l.distance)
       const a = this.meshes[lod].geometry.attributes as Record<string, THREE.InstancedBufferAttribute>
       const k = counts[lod]++

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { HEIGHT_MAX, RADIUS, shared, toDirection } from './world'
+import { chunkOf, CHUNKS, type ChunkGrid, HEIGHT_MAX, RADIUS, shared, toDirection } from './world'
 
 const LAND = 1 // flags: 0 coast, 1 land border, 2 land border drawn by the neighbour
 type Loop = { id: number; points: Float32Array; flags: Uint8Array }
@@ -54,6 +54,28 @@ function ribbon(paths: Path[]) {
   return g
 }
 
+/** Cuts a ribbon into tiles that share its vertices, so the far side of the world can be skipped. */
+function tiles(g: THREE.BufferGeometry) {
+  const SPAN = 4, dir = g.attributes.position, index = g.index!.array, parts = new Map<number, number[]>()
+  for (let i = 0; i < index.length; i += 3) {
+    const v = index[i], c = chunkOf(dir.getX(v), dir.getY(v), dir.getZ(v))
+    const u = c % CHUNKS, w = Math.floor(c / CHUNKS) % CHUNKS, face = Math.floor(c / CHUNKS / CHUNKS)
+    const tile = (face * CHUNKS + Math.floor(w / SPAN)) * CHUNKS + Math.floor(u / SPAN)
+    if (!parts.has(tile)) parts.set(tile, [])
+    parts.get(tile)!.push(index[i], index[i + 1], index[i + 2])
+  }
+  return [...parts.values()].map((part) => {
+    const t = new THREE.BufferGeometry(), centre = new THREE.Vector3(), p = new THREE.Vector3()
+    for (const name in g.attributes) t.setAttribute(name, g.attributes[name])
+    t.setIndex(part)
+    for (const v of part) centre.add(p.fromBufferAttribute(dir as THREE.BufferAttribute, v))
+    centre.normalize()
+    let r = 0
+    for (const v of part) r = Math.max(r, p.fromBufferAttribute(dir as THREE.BufferAttribute, v).distanceTo(centre))
+    return { geometry: t, centre, radius: r * RADIUS + HEIGHT_MAX }
+  })
+}
+
 const ground = /* glsl */ `
 uniform sampler2D uShape;
 float groundAt(vec3 d){
@@ -66,6 +88,7 @@ float horizon(vec3 p){ return smoothstep(-.02,.10,dot(normalize(p),normalize(cam
 export class Borders {
   readonly group = new THREE.Group()
   private loops: Loop[] = []
+  private tiles: { mesh: THREE.Mesh; centre: THREE.Vector3; radius: number }[]
   private line: THREE.Mesh
   private fence: THREE.Mesh
   private uniforms
@@ -107,7 +130,7 @@ export class Borders {
       }
       flush()
     }
-    const lines = new THREE.Mesh(ribbon(all), new THREE.ShaderMaterial({
+    const dashes = new THREE.ShaderMaterial({
       ...common,
       vertexShader: ribbonVertex('max(.2, d*.0013)'),
       fragmentShader: /* glsl */ `
@@ -118,7 +141,8 @@ export class Borders {
           float edge = smoothstep(1.,.55,abs(vInfo.x));
           gl_FragColor = vec4(1.,.99,.94, on*edge*.8*horizon(vPos)*smoothstep(1700.,900.,vD));
         }`,
-    }))
+    })
+    this.tiles = tiles(ribbon(all)).map(({ geometry, centre, radius }) => ({ mesh: new THREE.Mesh(geometry, dashes), centre, radius }))
     this.line = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
       ...common,
       vertexShader: ribbonVertex('max(1.15, d*.0085)'),
@@ -153,8 +177,9 @@ export class Borders {
           gl_FragColor = vec4(mix(vec3(1.,.62,.12),vec3(1.,.90,.55),h),a);
         }`,
     }))
-    lines.renderOrder = 3; this.line.renderOrder = 4; this.fence.renderOrder = 5
-    for (const m of [lines, this.line, this.fence]) { m.frustumCulled = false; this.group.add(m) }
+    for (const { mesh } of this.tiles) mesh.renderOrder = 3
+    this.line.renderOrder = 4; this.fence.renderOrder = 5
+    for (const m of [...this.tiles.map((t) => t.mesh), this.line, this.fence]) { m.frustumCulled = false; this.group.add(m) }
     this.line.visible = this.fence.visible = false
   }
 
@@ -171,5 +196,8 @@ export class Borders {
     this.uniforms.uAge.value = 0
   }
 
-  update(dt: number) { this.uniforms.uAge.value += dt }
+  update(dt: number, grid: ChunkGrid) {
+    this.uniforms.uAge.value += dt
+    for (const { mesh, centre: c, radius } of this.tiles) mesh.visible = grid.sees(c.x, c.y, c.z, RADIUS, radius)
+  }
 }

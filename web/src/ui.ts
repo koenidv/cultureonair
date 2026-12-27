@@ -235,6 +235,8 @@ export class UI {
 
   // --- every frame ----------------------------------------------------------------------------
 
+  private drawn = NaN
+
   frame(heading: number, over: string) {
     const now = performance.now()
     if (this.$('.atc').classList.contains('show')) this.curator.update(Math.min((now - this.clock) / 1000, 0.05))
@@ -242,6 +244,8 @@ export class UI {
     this.$('.time i').style.transform = `scaleX(${this.radio.progress})`
     const label = this.$('.over')
     if (label.textContent !== over) label.textContent = over
+    if (Math.abs(heading - this.drawn) < 0.1) return
+    this.drawn = heading
     const c = this.strip, W = 640, H = 72, scale = 4.2
     c.clearRect(0, 0, W, H)
     c.textAlign = 'center'

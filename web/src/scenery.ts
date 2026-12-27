@@ -3,8 +3,10 @@ import { chunkOf, ChunkGrid, CHUNKS, clamp, HEIGHT_MAX, RADIUS, shared } from '.
 import { cloudPuff, PROPS } from './models'
 import { atmosphere, toy } from './shaders'
 
-/** Props further away than this are not drawn. */
-const RANGE = 430
+/** Props further away than this are not drawn, and beyond DETAIL they use their simple model. */
+const RANGE = 430, DETAIL = 330
+/** Bytes per instance: x, y, z, height as int16 and scale, seed as uint8. */
+const PLACE = 4, MISC = 4
 
 const place = /* glsl */ `
 mat3 basis(vec3 up, float a){
@@ -14,36 +16,42 @@ mat3 basis(vec3 up, float a){
   return mat3(t*c+b*s, up, b*c-t*s);
 }`
 
+const unpack = /* glsl */ `attribute vec4 aPlace, aPacked; vec3 misc(){ return vec3(aPacked.x*(255./128.), aPacked.y, aPacked.y*40.); }`
+
+type Lod = { count: number; meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; place: THREE.InstancedBufferAttribute; misc: THREE.InstancedBufferAttribute }
+
 /** Trees, cacti and towns. Only chunks on screen are uploaded, everything pops in with a little bounce. */
 export class Props {
   readonly group = new THREE.Group()
-  private types: { mesh: THREE.Mesh; shade: THREE.Mesh; data: Float32Array; starts: Uint32Array; attr: THREE.InstancedBufferAttribute; misc: THREE.InstancedBufferAttribute }[] = []
-  private key = ''
+  private types: { place: Int16Array; misc: Uint8Array; starts: Uint32Array; lods: Lod[] }[] = []
+  private key = -1
+  private range: number
+  private detail: number
 
-  constructor(buffer: ArrayBuffer, density: number) {
-    const view = new DataView(buffer), STRIDE = 10, n = buffer.byteLength / STRIDE
-    const lists: number[][][] = PROPS.map(() => Array.from({ length: 6 * CHUNKS * CHUNKS }, () => []))
+  constructor(buffer: ArrayBuffer, small: boolean) {
+    const view = new DataView(buffer), STRIDE = 10, n = buffer.byteLength / STRIDE, chunks = 6 * CHUNKS * CHUNKS
+    const range = small ? RANGE * 0.8 : RANGE, density = small ? 0.6 : 1
+    this.range = range
+    this.detail = small ? DETAIL * 0.75 : DETAIL
+    const lists: number[][][] = PROPS.map(() => Array.from({ length: chunks }, () => []))
     for (let i = 0; i < n; i++) {
       const o = i * STRIDE, type = view.getUint8(o + 8)
       if (type < 4 && (i * 0.618034) % 1 > density) continue
-      const x = view.getInt16(o, true) / 32767, y = view.getInt16(o + 2, true) / 32767, z = view.getInt16(o + 4, true) / 32767
-      const h = (view.getUint16(o + 6, true) / 65535) * HEIGHT_MAX
-      const seed = (i * 0.754877) % 1
-      lists[type][chunkOf(x, y, z)].push(x, y, z, h, view.getUint8(o + 9) / 128, seed, seed * 40)
+      lists[type][chunkOf(view.getInt16(o, true), view.getInt16(o + 2, true), view.getInt16(o + 4, true))].push(i)
     }
     const material = new THREE.ShaderMaterial({
       uniforms: { ...shared },
       vertexShader: /* glsl */ `
-        attribute vec4 aColor, aPlace; attribute vec3 aMisc;
+        attribute vec4 aColor; ${unpack}
         uniform float uTime; uniform vec3 uPlayer;
         varying vec3 vN, vPos, vC, vUp; varying float vH;
         ${place}
         vec3 pick(float s, vec3 a, vec3 b, vec3 c, vec3 d, vec3 e){ return s<.2?a:s<.4?b:s<.6?c:s<.8?d:e; }
         void main(){
-          vec3 up = normalize(aPlace.xyz); mat3 m = basis(up, aMisc.z);
-          vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w-.08);
+          vec3 up = normalize(aPlace.xyz); vec3 aMisc = misc(); mat3 m = basis(up, aMisc.z);
+          vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w*${HEIGHT_MAX.toFixed(1)}-.08);
           float d = distance(cameraPosition, root);
-          float t = clamp((${RANGE.toFixed(1)}-40.*aMisc.y-d)/45., 0., 1.);
+          float t = clamp((${range.toFixed(1)}-40.*aMisc.y-d)/45., 0., 1.);
           float grow = t*(1.+.9*(1.-t)*t*1.6);
           vec3 q = position; float sway = aColor.a==1. ? 1. : 0.;
           // rotor wash bends the trees right below
@@ -70,13 +78,13 @@ export class Props {
     const shadeMaterial = new THREE.ShaderMaterial({
       uniforms: { ...shared }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
       vertexShader: /* glsl */ `
-        attribute vec4 aPlace; attribute vec3 aMisc; uniform vec3 uSun; varying vec2 vUv; varying float vA; ${place}
+        ${unpack} uniform vec3 uSun; varying vec2 vUv; varying float vA; ${place}
         void main(){
-          vec3 up = normalize(aPlace.xyz); mat3 m = basis(up, 0.);
+          vec3 up = normalize(aPlace.xyz); vec3 aMisc = misc(); mat3 m = basis(up, 0.);
           vec3 side = normalize(uSun-up*dot(uSun,up));
-          vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w+.12);
+          vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w*${HEIGHT_MAX.toFixed(1)}+.12);
           float d = distance(cameraPosition, root);
-          vA = clamp((${(RANGE * 0.75).toFixed(1)}-d)/90., 0., 1.);
+          vA = clamp((${(range * 0.75).toFixed(1)}-d)/90., 0., 1.);
           vUv = position.xy;
           vec3 p = root - side*aMisc.x*.75 + m*vec3(position.x,0.,position.y)*aMisc.x*1.9;
           gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
@@ -85,45 +93,74 @@ export class Props {
         varying vec2 vUv; varying float vA;
         void main(){ gl_FragColor = vec4(.07,.20,.33, .30*vA*smoothstep(1.,.45,length(vUv))); }`,
     })
-    PROPS.forEach((make, type) => {
-      const chunks = lists[type], total = chunks.reduce((a, c) => a + c.length, 0) / 7
-      const starts = new Uint32Array(chunks.length + 1), data = new Float32Array(total * 7)
-      chunks.forEach((c, i) => { data.set(c, starts[i] * 7); starts[i + 1] = starts[i] + c.length / 7 })
-      const attr = new THREE.InstancedBufferAttribute(new Float32Array(total * 4), 4).setUsage(THREE.DynamicDrawUsage)
-      const misc = new THREE.InstancedBufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage)
-      const instanced = (g: THREE.BufferGeometry, mat: THREE.Material) => {
-        const ig = new THREE.InstancedBufferGeometry()
-        ig.index = g.index
-        for (const k in g.attributes) ig.setAttribute(k, g.attributes[k])
-        ig.setAttribute('aPlace', attr).setAttribute('aMisc', misc)
-        const mesh = new THREE.Mesh(ig, mat)
-        mesh.frustumCulled = false
-        this.group.add(mesh)
-        return mesh
-      }
-      const flat = new THREE.PlaneGeometry(2, 2)
-      flat.setIndex([0, 1, 2, 2, 1, 3]) // faces +Y once laid down by the vertex shader
-      const shade = instanced(flat, shadeMaterial)
-      shade.renderOrder = 1
-      this.types.push({ mesh: instanced(make(), material), shade, data, starts, attr, misc })
+    const flat = new THREE.PlaneGeometry(2, 2)
+    flat.setIndex([0, 1, 2, 2, 1, 3]) // faces +Y once laid down by the vertex shader
+    PROPS.forEach((models, type) => {
+      const list = lists[type], total = list.reduce((a, c) => a + c.length, 0)
+      const starts = new Uint32Array(chunks + 1), place = new Int16Array(total * PLACE), misc = new Uint8Array(total * MISC)
+      let k = 0
+      list.forEach((c, chunk) => {
+        for (const i of c) {
+          const o = i * STRIDE
+          for (let a = 0; a < 3; a++) place[k * PLACE + a] = view.getInt16(o + a * 2, true)
+          place[k * PLACE + 3] = view.getUint16(o + 6, true) >> 1
+          misc[k * MISC] = view.getUint8(o + 9)
+          misc[k * MISC + 1] = ((i * 0.754877) % 1) * 256
+          k++
+        }
+        starts[chunk + 1] = k
+      })
+      const lods = models.map((model): Lod => {
+        const aPlace = new THREE.InstancedBufferAttribute(new Int16Array(place.length), PLACE, true).setUsage(THREE.DynamicDrawUsage)
+        const aPacked = new THREE.InstancedBufferAttribute(new Uint8Array(misc.length), MISC, true).setUsage(THREE.DynamicDrawUsage)
+        const meshes = ([[model, material], [flat, shadeMaterial]] as const).map(([g, mat]) => {
+          const ig = new THREE.InstancedBufferGeometry()
+          ig.index = g.index
+          for (const name in g.attributes) ig.setAttribute(name, g.attributes[name])
+          ig.setAttribute('aPlace', aPlace).setAttribute('aPacked', aPacked)
+          ig.instanceCount = 0
+          const mesh = new THREE.Mesh(ig, mat)
+          mesh.frustumCulled = mesh.visible = false
+          this.group.add(mesh)
+          return mesh
+        })
+        meshes[1].renderOrder = 1
+        return { count: 0, meshes, place: aPlace, misc: aPacked }
+      })
+      this.types.push({ place, misc, starts, lods })
     })
   }
 
+  /** Copies the chunks on screen into the instance buffers, but only when that set has changed. */
   update(grid: ChunkGrid) {
-    const near = grid.visible.filter((i) => grid.chunks[i].distance < RANGE + 55)
-    const key = near.join()
+    let key = 17
+    const near: number[] = [], far: number[] = []
+    for (const i of grid.visible) {
+      const d = grid.chunks[i].distance
+      if (d > this.range + 55) continue
+      const simple = d > this.detail
+      ;(simple ? far : near).push(i)
+      key = Math.imul(key, 31) + i * 2 + +simple | 0
+    }
     if (key === this.key) return
     this.key = key
-    for (const { mesh, shade, data, starts, attr, misc } of this.types) {
-      let k = 0
-      for (const c of near)
-        for (let i = starts[c]; i < starts[c + 1]; i++, k++) {
-          const o = i * 7
-          attr.setXYZW(k, data[o], data[o + 1], data[o + 2], data[o + 3])
-          misc.setXYZ(k, data[o + 4], data[o + 5], data[o + 6])
+    for (const { place, misc, starts, lods } of this.types) {
+      for (const lod of lods) lod.count = 0
+      const add = (chunks: number[], lod: Lod) => {
+        for (const c of chunks) {
+          const from = starts[c], to = starts[c + 1]
+          if (from === to) continue
+          ;(lod.place.array as Int16Array).set(place.subarray(from * PLACE, to * PLACE), lod.count * PLACE)
+          ;(lod.misc.array as Uint8Array).set(misc.subarray(from * MISC, to * MISC), lod.count * MISC)
+          lod.count += to - from
         }
-      for (const a of [attr, misc]) { a.clearUpdateRanges(); a.addUpdateRange(0, k * a.itemSize); a.needsUpdate = true }
-      for (const m of [mesh, shade]) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = k; m.visible = k > 0 }
+      }
+      add(near, lods[0])
+      add(far, lods[lods.length - 1])
+      for (const { count, meshes, place: p, misc: m } of lods) {
+        for (const a of [p, m]) { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = count > 0 }
+        for (const mesh of meshes) { mesh.geometry.instanceCount = count; mesh.visible = count > 0 }
+      }
     }
   }
 }
@@ -131,6 +168,7 @@ export class Props {
 /** Puffy clouds that drift around the globe and drop soft shadows. */
 export class Clouds {
   readonly group = new THREE.Group()
+  private kinds: { pos: Float32Array; misc: Float32Array; live: THREE.InstancedBufferAttribute[]; meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[] }[] = []
 
   constructor(count = 330) {
     const VARIANTS = 4, per = Math.ceil(count / VARIANTS)
@@ -193,18 +231,39 @@ export class Clouds {
       }
       const flat = new THREE.PlaneGeometry(2, 2)
       flat.setIndex([0, 1, 2, 2, 1, 3])
+      const live = [new THREE.InstancedBufferAttribute(pos.slice(), 4), new THREE.InstancedBufferAttribute(misc.slice(), 3)]
+      for (const a of live) a.setUsage(THREE.DynamicDrawUsage)
+      const meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[] = []
       for (const [g, mat] of [[cloudPuff(v + 1), material], [flat, shadow]] as const) {
         const ig = new THREE.InstancedBufferGeometry()
         ig.index = g.index
         for (const key in g.attributes) ig.setAttribute(key, g.attributes[key])
-        ig.setAttribute('aPlace', new THREE.InstancedBufferAttribute(pos, 4))
-        ig.setAttribute('aMisc', new THREE.InstancedBufferAttribute(misc, 3))
+        ig.setAttribute('aPlace', live[0]).setAttribute('aMisc', live[1])
         ig.instanceCount = per
         const mesh = new THREE.Mesh(ig, mat)
         mesh.frustumCulled = false
         if (mat === shadow) mesh.renderOrder = 2
         this.group.add(mesh)
+        meshes.push(mesh)
       }
+      this.kinds.push({ pos, misc, live, meshes })
+    }
+  }
+
+  /** Leaves out the clouds that are off screen or behind the globe. */
+  update(grid: ChunkGrid) {
+    for (const { pos, misc, live, meshes } of this.kinds) {
+      let k = 0
+      for (let i = 0; i < pos.length / 4; i++) {
+        const [x, y, z, h] = pos.subarray(i * 4, i * 4 + 4)
+        const a = shared.uTime.value * (0.0016 + misc[i * 3 + 1] * 0.0014), c = Math.cos(a), s = Math.sin(a) // drift(), see above
+        if (!grid.sees((x * c + z * s), y, (z * c - x * s), RADIUS + h, 48)) continue
+        ;(live[0].array as Float32Array).set([x, y, z, h], k * 4)
+        ;(live[1].array as Float32Array).set(misc.subarray(i * 3, i * 3 + 3), k * 3)
+        k++
+      }
+      for (const a of live) { a.clearUpdateRanges(); a.addUpdateRange(0, k * a.itemSize); a.needsUpdate = k > 0 }
+      for (const m of meshes) { m.geometry.instanceCount = k; m.visible = k > 0 }
     }
   }
 }
@@ -215,7 +274,7 @@ export function createSky() {
   g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 1, 3, -1, 1, -1, 3, 1], 3))
   const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
     uniforms: { ...shared, uInv: { value: new THREE.Matrix4() } },
-    depthWrite: false, depthTest: false,
+    depthWrite: false,
     vertexShader: /* glsl */ `
       uniform mat4 uInv; varying vec3 vRay;
       void main(){ vec4 w = uInv*vec4(position.xy,1.,1.); vRay = w.xyz/w.w-cameraPosition; gl_Position = vec4(position.xy,1.,1.); }`,
@@ -243,7 +302,7 @@ export function createSky() {
       }`,
   }))
   mesh.frustumCulled = false
-  mesh.renderOrder = -10
+  mesh.renderOrder = 2 // last of the solid things: only pixels that are still empty
   mesh.onBeforeRender = (_r, _s, camera) => {
     const m = (mesh.material as THREE.ShaderMaterial).uniforms.uInv.value as THREE.Matrix4
     m.multiplyMatrices(camera.matrixWorld, (camera as THREE.PerspectiveCamera).projectionMatrixInverse)

@@ -73,6 +73,8 @@ export class ChunkGrid {
   readonly visible: number[] = []
   private frustum = new THREE.Frustum()
   private matrix = new THREE.Matrix4()
+  private ball = new THREE.Sphere()
+  private eye = new THREE.Vector3()
 
   constructor() {
     for (let face = 0; face < 6; face++)
@@ -87,9 +89,19 @@ export class ChunkGrid {
         }
   }
 
+  /** Is anything of a ball around this point (a unit direction and a height) on screen and above the horizon? */
+  sees(x: number, y: number, z: number, height: number, radius: number) {
+    const b = this.ball
+    b.center.set(x, y, z).multiplyScalar(height)
+    b.radius = radius
+    const d = this.eye.length()
+    const reach = Math.acos(Math.min(1, RADIUS / d)) + Math.acos(Math.min(1, RADIUS / height)) + radius / RADIUS
+    return this.eye.dot(b.center) / (d * height) > Math.cos(Math.min(Math.PI, reach)) && this.frustum.intersectsSphere(b)
+  }
+
   update(camera: THREE.PerspectiveCamera) {
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    const d = camera.position.length()
+    const d = this.eye.copy(camera.position).length()
     const reach = Math.acos(Math.min(1, RADIUS / d)) + Math.acos(RADIUS / (RADIUS + HEIGHT_MAX + 8)) + 0.075
     const horizon = Math.cos(Math.min(Math.PI, reach))
     this.visible.length = 0

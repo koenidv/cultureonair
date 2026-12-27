@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 type Vec = [number, number, number]
 type Place = { at?: Vec; rot?: Vec; scale?: Vec | number; tint?: number }
@@ -21,7 +21,8 @@ export function part(geometry: THREE.BufferGeometry, color: string, { at, rot, s
   g.setAttribute('aColor', new THREE.BufferAttribute(col, 4))
   return g
 }
-export const merge = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!
+/** Vertices are shared again after merging, so the GPU transforms each of them only once. */
+export const merge = (parts: THREE.BufferGeometry[]) => mergeVertices(mergeGeometries(parts)!)
 
 const ball = (d = 1) => {
   const g = new THREE.IcosahedronGeometry(1, d)
@@ -35,21 +36,21 @@ function roof(w: number, h: number, d: number) {
   return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false }).translate(0, 0, -d / 2)
 }
 
-function conifer() {
-  const cone = (r: number, h: number) => new THREE.ConeGeometry(r, h, 8)
+function conifer(sides = 8, far = false) {
+  const cone = (r: number, h: number) => new THREE.ConeGeometry(r, h, sides, 1, far)
   return merge([
-    part(new THREE.CylinderGeometry(0.16, 0.2, 0.8, 6), '#8a5a3c', { at: [0, 0.35, 0] }),
+    part(new THREE.CylinderGeometry(0.16, 0.2, 0.8, far ? 3 : 6, 1, far), '#8a5a3c', { at: [0, 0.35, 0] }),
     part(cone(1.12, 1.7), '#2f9a68', { at: [0, 1.35, 0], tint: 1 }),
     part(cone(0.9, 1.5), '#37a870', { at: [0, 2.15, 0], tint: 1 }),
     part(cone(0.62, 1.3), '#45b87b', { at: [0, 2.95, 0], tint: 1 }),
   ])
 }
-function broadleaf() {
+function broadleaf(detail = 1, far = false) {
   return merge([
-    part(new THREE.CylinderGeometry(0.15, 0.22, 1.1, 6), '#94613f', { at: [0, 0.5, 0] }),
+    part(new THREE.CylinderGeometry(0.15, 0.22, 1.1, far ? 3 : 6, 1, far), '#94613f', { at: [0, 0.5, 0] }),
     part(ball(), '#4fb85c', { at: [0, 1.8, 0], scale: [1.15, 1.02, 1.15], tint: 1 }),
-    part(ball(), '#5fc763', { at: [0.55, 2.25, 0.25], scale: 0.68, tint: 1 }),
-    part(ball(), '#46ad57', { at: [-0.6, 1.65, 0.35], scale: 0.66, tint: 1 }),
+    part(ball(detail), '#5fc763', { at: [0.55, 2.25, 0.25], scale: 0.68, tint: 1 }),
+    part(ball(detail), '#46ad57', { at: [-0.6, 1.65, 0.35], scale: 0.66, tint: 1 }),
   ])
 }
 function palm() {
@@ -104,8 +105,10 @@ function tower() {
   return merge(parts)
 }
 
-/** Same order as the type ids written by tools/build_planet.py. */
-export const PROPS = [conifer, broadleaf, palm, cactus, house, tower]
+/** Same order as the type ids written by tools/build_planet.py. The second model, if any, stands in from far away. */
+export const PROPS = [
+  [conifer(), conifer(6, true)], [broadleaf(), broadleaf(0, true)], [palm()], [cactus()], [house()], [tower()],
+]
 
 export function cloudPuff(seed: number) {
   let s = seed * 97 + 13

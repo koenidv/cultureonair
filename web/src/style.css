@@ -90,7 +90,7 @@ nav { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 18px;
 /* air tune curator */
 .atc { position: absolute; right: 10px; bottom: 0; display: flex; align-items: flex-end; visibility: hidden; transition: visibility 0s .5s; }
 .atc.show { visibility: visible; transition: none; }
-.atc > .man { width: clamp(180px, 18vw, 264px); aspect-ratio: 1; display: block; margin: 0 -14px -8px -38px; transform: translateY(105%) rotate(5deg); transition: transform .55s cubic-bezier(.5, 0, .7, .4); transform-origin: 50% 100%; filter: drop-shadow(0 6px 16px rgb(20 40 95 / .3)); }
+.atc > .man { width: clamp(180px, 18vw, 264px); aspect-ratio: 1; display: block; margin: 0 -6px 0 -30px; transform: translateY(105%) rotate(5deg); transition: transform .55s cubic-bezier(.5, 0, .7, .4); transform-origin: 50% 100%; }
 .atc.show > .man { transform: none; transition: transform .65s var(--spring); }
 .man canvas { width: 100%; height: 100%; display: block; }
 .bubble { position: relative; background: var(--paper); border-radius: 26px 26px 8px 26px; padding: 15px 20px 18px; width: min(330px, 56vw); margin-bottom: 62px; box-shadow: var(--lift); transform: scale(.6) translate(30px, 40px); opacity: 0; transform-origin: 100% 100%; transition: transform .25s, opacity .2s; overflow: hidden; }
@@ -130,7 +130,7 @@ nav { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 18px;
   .intro p { margin: 14px 0 auto; font-size: 18px; }
   .keys { justify-content: center; margin-top: 24px; gap: 8px 16px; }
   .by { position: static; margin-top: 18px; }
-  .atc { right: 0; bottom: auto; top: 118px; align-items: center; overflow: hidden; padding: 0 0 6px 14px; }
+  .atc { right: 0; bottom: auto; top: 118px; align-items: flex-end; clip-path: inset(-60px 0 -60px -60px); padding: 0 0 6px 14px; }
   .atc > .man { transform: translateX(110%) rotate(8deg); }
   .now { grid-template-columns: 58px 1fr auto; gap: 11px; padding: 10px 10px 14px; }
   .cover { width: 58px; height: 58px; border-radius: 14px; }

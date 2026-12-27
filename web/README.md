@@ -44,7 +44,7 @@ Textures are 4096 by 2048, with `_2k` versions that small devices load instead.
 
 ### Cube-sphere chunks, LOD and GPU displacement
 
-`src/terrain.ts` and `src/world.ts` draw the globe as six cube faces, each split into 16 by 16 chunks. A `tan()` warp keeps the cells close to equal in size. Each frame `ChunkGrid` drops chunks behind the horizon or outside the frustum, then sorts the rest into three levels of detail by distance: 64, 28 or 8 quads per side. Each level is one instanced draw call, and per-chunk data is just a few vec3 attributes.
+`src/terrain.ts` and `src/world.ts` draw the globe as six cube faces, each split into 16 by 16 chunks. A `tan()` warp keeps the cells close to equal in size. Each frame `ChunkGrid` drops chunks behind the horizon or outside the frustum, then sorts the rest into three levels of detail by distance: 64, 36 or 12 quads per side (about a third fewer on touch devices). Each level is one instanced draw call, and per-chunk data is just a few vec3 attributes.
 
 The vertex shader builds the sphere position from the chunk coordinates and pushes it out by the height in `shape.webp`, so there is no vertex data for the terrain at all. An extra ring of vertices folds down as a skirt to hide cracks between levels.
 
@@ -62,7 +62,7 @@ Borders are drawn as vectors. `tools/build_borders.py` traces each country outli
 
 ### Trees and towns
 
-`src/scenery.ts` draws trees, cacti, houses and towers as instanced meshes, bucketed by the same chunks as the terrain. Only chunks on screen are uploaded, and props within about 430 units are drawn. They grow in with a small bounce, and the rotor wash bends the trees beneath the helicopter.
+`src/scenery.ts` draws trees, cacti, houses and towers as instanced meshes, bucketed by the same chunks as the terrain. Only chunks on screen are uploaded, packed into 12 bytes per prop, and props within about 430 units are drawn. Distant trees use a simpler model. Clouds and border tiles are skipped when they are off screen or behind the globe. They grow in with a small bounce, and the rotor wash bends the trees beneath the helicopter.
 
 ### Flight model and camera
 
@@ -82,11 +82,15 @@ Deezer sends no CORS headers but does support JSONP, so `src/radio.ts` loads its
 
 The radio host is not a real-time model. It was modelled, groomed and lit in Blender, then rendered with Cycles through Blender's `bpy` Python module (`tools/build_curator.py`). Three short loops are rendered: idle, talk and wave. Each starts and ends in the same pose, so they chain without a jump. `tools/pack_curator.py` packs the frames into 8-column WebP sprite sheets, at 480 px and a smaller 312 px for touch devices. `src/curator.ts` plays them on a 2D canvas at 24 frames per second, picking the clip from what the host is saying.
 
-To rebuild the sheets, install `bpy` (and numpy and Pillow), run `tools/build_curator.py` to render the frames, then pack them with `tools/pack_curator.py FRAMES_DIR public/img/curator`.
+To rebuild the sheets, install `bpy` (and numpy and Pillow), run `tools/build_curator.py` to render the frames (`--frames "idle:*,talk:*,wave:*"`), then pack them with `tools/pack_curator.py FRAMES_DIR public/img/curator`.
+
+### Keeping it fast
+
+The ground shader is the most expensive part of a frame, so its noise is not computed but read from a small tiling 3D texture (`src/shaders.ts`): one fetch instead of eight hashes. Solid things are drawn before the ground, and the sky comes last, so hidden pixels are not shaded. Ground textures are read from blurrier mip levels in the distance, which hides the simpler models there and costs less, with some haze and fine grain on top. All shaders are compiled before the game starts.
 
 ### Adaptive resolution, touch and gamepad
 
-The pixel ratio starts at the device's ratio, capped at 2 (1.75 on touch devices). If the frame time stays above about 24 ms for a while, the game lowers the resolution in steps, down to 1. Touch devices and GPUs with small textures also use the 2k maps and fewer props. Keyboard, gamepad and touch are merged into one set of controls in `src/input.ts`, with a dead zone on the sticks.
+The resolution starts at the device's own, up to 4 million pixels (1.1 million on touch devices). `src/resolution.ts` lowers it in steps when the game drops below about 55 fps and raises it again once things are calm. If fewer pixels do not help, because the browser caps the frame rate for example, it goes back up. Touch devices and GPUs with small textures also use the 2k maps and fewer props. Keyboard, gamepad and touch are merged into one set of controls in `src/input.ts`, with a dead zone on the sticks.
 
 ## Rebuilding the map data
 
