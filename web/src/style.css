@@ -120,26 +120,41 @@ nav { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 18px;
 #ui .touch .boost { position: absolute; right: 90px; bottom: calc(var(--gap) + 122px); background: var(--yellow); }
 
 @media (max-width: 760px) {
-  header { margin-left: -115px; width: 230px; left: 42%; }
-  .compass { width: 230px; height: 26px; margin-left: 0; }
-  .over { font-size: 21px; }
   .round { width: 44px; height: 44px; }
-  nav { right: 12px; gap: 8px; flex-direction: column; }
   .intro { inset: 0; width: auto; justify-content: space-between; align-items: center; text-align: center; padding: max(9vh, 40px) 24px max(5vh, 30px); }
   .intro h1 { font-size: 13.5vw; }
   .intro p { margin: 14px 0 auto; font-size: 18px; }
   .keys { justify-content: center; margin-top: 24px; gap: 8px 16px; }
   .by { position: static; margin-top: 18px; }
-  .atc { right: 0; bottom: auto; top: 118px; align-items: flex-end; clip-path: inset(-60px 0 -60px -60px); padding: 0 0 6px 14px; }
-  .atc > .man { transform: translateX(110%) rotate(8deg); }
   .now { grid-template-columns: 58px 1fr auto; gap: 11px; padding: 10px 10px 14px; }
   .cover { width: 58px; height: 58px; border-radius: 14px; }
   .bars { right: 5px; bottom: 5px; }
   .title { font-size: 17px; }
   .buttons button { width: 34px; }
-  .atc > .man { width: 156px; margin: 0 -10px 0 -26px; }
-  .bubble { margin-bottom: 0; border-radius: 22px; padding: 12px 16px 15px; }
-  .bubble p { font-size: 17px; }
   .radio { left: 12px; width: calc(100vw - 24px); }
+}
+/* phones, upright and sideways */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  header { margin-left: 0; left: 12px; width: min(230px, 100vw - 132px); }
+  .compass { width: 100%; height: auto; margin-left: 0; }
+  .over { font-size: 21px; }
+  nav { right: 12px; gap: 8px; }
+  /* one card, with the curator standing on its lower edge */
+  .atc { left: 12px; right: 12px; bottom: auto; top: 112px; display: block; }
+  .atc > .man, .atc.show > .man { position: absolute; right: 4px; bottom: 0; width: 158px; margin: 0; transform: none; transition: none; clip-path: inset(-20px -4px 0 0 round 0 0 22px 0); pointer-events: none; }
+  .man canvas { transform: translateY(105%); transition: transform .35s cubic-bezier(.5, 0, .7, .4); }
+  .atc.show .man canvas { transform: none; transition: transform .6s .2s var(--spring); }
+  .bubble { width: auto; min-height: 122px; margin-bottom: 0; border-radius: 22px; padding: 13px 152px 16px 18px; transform: scale(.85) translateY(-16px); transform-origin: 50% 0; }
+  .row label { white-space: nowrap; }
+  .row { gap: 10px 14px; flex-wrap: wrap; }
+  .bubble p { font-size: 17px; }
+}
+@media (pointer: coarse) and (max-height: 500px) and (min-width: 600px) {
+  header { left: max(12px, env(safe-area-inset-left)); width: 200px; }
+  .atc { top: 14px; left: 226px; right: 126px; max-width: 460px; margin: 0 auto; }
+  .atc > .man, .atc.show > .man { width: 126px; }
+  .radio { width: 360px; }
+  .stick { bottom: calc(var(--gap) + 104px); }
+  .lift, #ui .touch .boost { bottom: var(--gap); }
 }
 @media (prefers-reduced-motion: reduce) { .bars i, .radio .title { animation: none !important; } }
