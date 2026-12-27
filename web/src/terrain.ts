@@ -1,12 +1,12 @@
 import * as THREE from 'three'
-import { CHUNKS, ChunkGrid, FACES, HEIGHT_MAX, RADIUS, shared } from './world'
+import { chunkOf, CHUNKS, ChunkGrid, FACES, HEIGHT_MAX, RADIUS, shared, toDirection } from './world'
 import { atmosphere, noise, noiseTexture } from './shaders'
 import type { CountryMap } from './countries'
 
 /** Chunks closer than `distance` get `cells`² quads. */
 const LODS = [
-  { distance: 310, cells: 64 },
-  { distance: 540, cells: 36 },
+  { distance: 430, cells: 64 },
+  { distance: 760, cells: 36 },
   { distance: Infinity, cells: 12 },
 ]
 const RING_TIME = 1.6
@@ -62,7 +62,7 @@ void main(){
   vec2 gx = vec2(dFdx(uv.x), dFdx(alt)), gy = vec2(dFdy(uv.x), dFdy(alt));
   vec2 dx = vec2(abs(gx.x)<abs(gx.y)?gx.x:gx.y, dFdx(uv.y));
   vec2 dy = vec2(abs(gy.x)<abs(gy.y)?gy.x:gy.y, dFdy(uv.y));
-  float soft = 1.+1.2*smoothstep(380., 760., dist)*smoothstep(1500., 800., dist); // distant ground is read from blurrier mip levels
+  float soft = 1.+1.2*smoothstep(520., 950., dist)*smoothstep(1500., 800., dist); // distant ground is read from blurrier mip levels
   vec3 shape = textureGrad(uShape, uv, dx, dy).rgb;
   vec3 relief = textureGrad(uRelief, uv, dx*soft, dy*soft).rgb;
   vec3 land = textureGrad(uColor, uv, dx*soft, dy*soft).rgb;
@@ -197,7 +197,23 @@ function gridGeometry(cells: number) {
   return g
 }
 
+/** Which chunks have any land? Open sea is flat, so it gets by with the simplest grid. */
+function findLand(shape: THREE.Texture) {
+  const w = 1024, h = 512, land = new Uint8Array(6 * CHUNKS * CHUNKS), dir = new THREE.Vector3()
+  const pen = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true })!
+  pen.drawImage(shape.image as CanvasImageSource, 0, 0, w, h)
+  const { data } = pen.getImageData(0, 0, w, h)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 1] < 124) continue // green is the height, 128 is sea level
+      toDirection({ lat: 90 - ((y + 0.5) / h) * 180, lon: ((x + 0.5) / w) * 360 - 180 }, dir)
+      land[chunkOf(dir.x, dir.y, dir.z)] = 1
+    }
+  return land
+}
+
 export class Terrain {
+  private land: Uint8Array
   readonly group = new THREE.Group()
   readonly material: THREE.ShaderMaterial
   private meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]
@@ -221,6 +237,7 @@ export class Terrain {
         uSignal: { value: 0 },
       },
     })
+    this.land = findLand(maps.shape)
     const max = 6 * CHUNKS * CHUNKS
     this.meshes = LODS.map(({ cells }) => {
       const g = gridGeometry(small ? Math.ceil(cells * 0.65) : cells)
@@ -246,7 +263,7 @@ export class Terrain {
     u.uSignal.value += (signal - u.uSignal.value) * Math.min(1, dt * 2)
     const counts = LODS.map(() => 0)
     for (const i of [...grid.visible].sort((a, b) => grid.chunks[a].distance - grid.chunks[b].distance)) { // near to far
-      const c = grid.chunks[i], lod = LODS.findIndex((l) => c.distance < l.distance)
+      const c = grid.chunks[i], lod = this.land[i] ? LODS.findIndex((l) => c.distance < l.distance) : LODS.length - 1
       const a = this.meshes[lod].geometry.attributes as Record<string, THREE.InstancedBufferAttribute>
       const k = counts[lod]++
       FACES[c.face].forEach((v, j) => a[['aN', 'aU', 'aV'][j]].setXYZ(k, v.x, v.y, v.z))

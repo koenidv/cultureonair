@@ -44,7 +44,7 @@ Textures are 4096 by 2048, with `_2k` versions that small devices load instead.
 
 ### Cube-sphere chunks, LOD and GPU displacement
 
-`src/terrain.ts` and `src/world.ts` draw the globe as six cube faces, each split into 16 by 16 chunks. A `tan()` warp keeps the cells close to equal in size. Each frame `ChunkGrid` drops chunks behind the horizon or outside the frustum, then sorts the rest into three levels of detail by distance: 64, 36 or 12 quads per side (about a third fewer on touch devices). Each level is one instanced draw call, and per-chunk data is just a few vec3 attributes.
+`src/terrain.ts` and `src/world.ts` draw the globe as six cube faces, each split into 16 by 16 chunks. A `tan()` warp keeps the cells close to equal in size. Each frame `ChunkGrid` drops chunks behind the horizon or outside the frustum, then sorts the rest into three levels of detail by distance: 64, 36 or 12 quads per side (about a third fewer on touch devices). Chunks of open sea always use the simplest one. Each level is one instanced draw call, and per-chunk data is just a few vec3 attributes.
 
 The vertex shader builds the sphere position from the chunk coordinates and pushes it out by the height in `shape.webp`, so there is no vertex data for the terrain at all. An extra ring of vertices folds down as a skirt to hide cracks between levels.
 
@@ -62,7 +62,7 @@ Borders are drawn as vectors. `tools/build_borders.py` traces each country outli
 
 ### Trees and towns
 
-`src/scenery.ts` draws trees, cacti, houses and towers as instanced meshes, bucketed by the same chunks as the terrain. Only chunks on screen are uploaded, packed into 12 bytes per prop, and props within about 430 units are drawn. Distant trees use a simpler model. Clouds and border tiles are skipped when they are off screen or behind the globe. They grow in with a small bounce, and the rotor wash bends the trees beneath the helicopter.
+`src/scenery.ts` draws trees, cacti, houses and towers as instanced meshes, bucketed by the same chunks as the terrain. Only chunks on screen are uploaded, packed into 12 bytes per prop, and trees come in three levels of detail. Beyond about 380 units props gradually thin out while the remaining ones grow a little, so forests reach the horizon at a steady cost. Clouds and border tiles are skipped when they are off screen or behind the globe. They grow in with a small bounce, and the rotor wash bends the trees beneath the helicopter.
 
 ### Flight model and camera
 

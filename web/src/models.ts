@@ -53,6 +53,8 @@ function broadleaf(detail = 1, far = false) {
     part(ball(detail), '#46ad57', { at: [-0.6, 1.65, 0.35], scale: 0.66, tint: 1 }),
   ])
 }
+/** From very far away a tree is just a dab of colour. */
+const speck = (shape: THREE.BufferGeometry, y: number, color: string, scale = 1) => merge([part(shape, color, { at: [0, y, 0], scale, tint: 1 })])
 function palm() {
   const parts = [0, 1, 2].map((i) =>
     part(new THREE.CylinderGeometry(0.13, 0.17, 0.95, 6), i % 2 ? '#b98556' : '#a97548', {
@@ -105,9 +107,10 @@ function tower() {
   return merge(parts)
 }
 
-/** Same order as the type ids written by tools/build_planet.py. The second model, if any, stands in from far away. */
+/** Same order as the type ids written by tools/build_planet.py. The later models, if any, stand in from far away. */
 export const PROPS = [
-  [conifer(), conifer(6, true)], [broadleaf(), broadleaf(0, true)], [palm()], [cactus()], [house()], [tower()],
+  [conifer(), conifer(6, true), speck(new THREE.ConeGeometry(1.05, 3.2, 5, 1, true), 2, '#38a970')],
+  [broadleaf(), broadleaf(0, true), speck(ball(0), 1.8, '#52ba5c', 1.3)], [palm()], [cactus()], [house()], [tower()],
 ]
 
 export function cloudPuff(seed: number) {

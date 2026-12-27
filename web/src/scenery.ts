@@ -3,9 +3,10 @@ import { chunkOf, ChunkGrid, CHUNKS, clamp, HEIGHT_MAX, RADIUS, shared } from '.
 import { cloudPuff, PROPS } from './models'
 import { atmosphere, toy } from './shaders'
 
-/** Props further away than this are not drawn, and beyond DETAIL they use their simple model. */
-const RANGE = 430, DETAIL = 330
-/** Bytes per instance: x, y, z, height as int16 and scale, seed as uint8. */
+/** Beyond each DETAIL distance props use their next simpler model. Beyond FULL they gradually thin out, and those that stay get bigger to make up for it. */
+const FULL = 380, DETAIL = [480, 720]
+const share = (distance: number, full: number) => Math.min(1, (full / distance) ** 1.3)
+/** Values per instance: x, y, z, height as int16 and scale, seed, rank as uint8. The lower its rank, the longer a prop stays. */
 const PLACE = 4, MISC = 4
 
 const place = /* glsl */ `
@@ -16,7 +17,8 @@ mat3 basis(vec3 up, float a){
   return mat3(t*c+b*s, up, b*c-t*s);
 }`
 
-const unpack = /* glsl */ `attribute vec4 aPlace, aPacked; vec3 misc(){ return vec3(aPacked.x*(255./128.), aPacked.y, aPacked.y*40.); }`
+const unpack = /* glsl */ `attribute vec4 aPlace, aPacked; vec3 misc(){ return vec3(aPacked.x*(255./128.), aPacked.y, aPacked.y*40.); }
+float thin(float d, float full){ float keep = min(1., pow(full/d, 1.3)); return smoothstep(0., .12, keep*1.12-aPacked.z)*pow(keep, -.38); }`
 
 type Lod = { count: number; meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; place: THREE.InstancedBufferAttribute; misc: THREE.InstancedBufferAttribute }
 
@@ -25,14 +27,15 @@ export class Props {
   readonly group = new THREE.Group()
   private types: { place: Int16Array; misc: Uint8Array; starts: Uint32Array; lods: Lod[] }[] = []
   private key = -1
-  private range: number
-  private detail: number
+  private keep = new Float32Array(6 * CHUNKS * CHUNKS)
+  private full: number
+  private detail: number[]
 
   constructor(buffer: ArrayBuffer, small: boolean) {
     const view = new DataView(buffer), STRIDE = 10, n = buffer.byteLength / STRIDE, chunks = 6 * CHUNKS * CHUNKS
-    const range = small ? RANGE * 0.8 : RANGE, density = small ? 0.6 : 1
-    this.range = range
-    this.detail = small ? DETAIL * 0.75 : DETAIL
+    const full = small ? FULL * 0.7 : FULL, density = small ? 0.6 : 1
+    this.full = full
+    this.detail = DETAIL.map((d) => small ? d * 0.75 : d)
     const lists: number[][][] = PROPS.map(() => Array.from({ length: chunks }, () => []))
     for (let i = 0; i < n; i++) {
       const o = i * STRIDE, type = view.getUint8(o + 8)
@@ -51,8 +54,7 @@ export class Props {
           vec3 up = normalize(aPlace.xyz); vec3 aMisc = misc(); mat3 m = basis(up, aMisc.z);
           vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w*${HEIGHT_MAX.toFixed(1)}-.08);
           float d = distance(cameraPosition, root);
-          float t = clamp((${range.toFixed(1)}-40.*aMisc.y-d)/45., 0., 1.);
-          float grow = t*(1.+.9*(1.-t)*t*1.6);
+          float grow = thin(d, ${full.toFixed(1)});
           vec3 q = position; float sway = aColor.a==1. ? 1. : 0.;
           // rotor wash bends the trees right below
           float wash = smoothstep(26.,0.,distance(root, normalize(uPlayer)*length(root)))*smoothstep(130.,50.,length(uPlayer)-${RADIUS.toFixed(1)});
@@ -84,9 +86,10 @@ export class Props {
           vec3 side = normalize(uSun-up*dot(uSun,up));
           vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w*${HEIGHT_MAX.toFixed(1)}+.12);
           float d = distance(cameraPosition, root);
-          vA = clamp((${(range * 0.75).toFixed(1)}-d)/90., 0., 1.);
+          float size = aMisc.x*thin(d, ${full.toFixed(1)});
+          vA = clamp((${(full * 2).toFixed(1)}-d)/200., 0., 1.);
           vUv = position.xy;
-          vec3 p = root - side*aMisc.x*.75 + m*vec3(position.x,0.,position.y)*aMisc.x*1.9;
+          vec3 p = root - side*size*.75 + m*vec3(position.x,0.,position.y)*size*1.9;
           gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
         }`,
       fragmentShader: /* glsl */ `
@@ -100,14 +103,16 @@ export class Props {
       const starts = new Uint32Array(chunks + 1), place = new Int16Array(total * PLACE), misc = new Uint8Array(total * MISC)
       let k = 0
       list.forEach((c, chunk) => {
-        for (const i of c) {
+        c.sort((a, b) => ((a * 0.5698403) % 1) - ((b * 0.5698403) % 1)) // well spread at any share
+        c.forEach((i, rank) => {
           const o = i * STRIDE
           for (let a = 0; a < 3; a++) place[k * PLACE + a] = view.getInt16(o + a * 2, true)
           place[k * PLACE + 3] = view.getUint16(o + 6, true) >> 1
           misc[k * MISC] = view.getUint8(o + 9)
           misc[k * MISC + 1] = ((i * 0.754877) % 1) * 256
+          misc[k * MISC + 2] = (rank / c.length) * 256
           k++
-        }
+        })
         starts[chunk + 1] = k
       })
       const lods = models.map((model): Lod => {
@@ -134,13 +139,15 @@ export class Props {
   /** Copies the chunks on screen into the instance buffers, but only when that set has changed. */
   update(grid: ChunkGrid) {
     let key = 17
-    const near: number[] = [], far: number[] = []
+    const levels: number[][] = [[], [], []]
     for (const i of grid.visible) {
       const d = grid.chunks[i].distance
-      if (d > this.range + 55) continue
-      const simple = d > this.detail
-      ;(simple ? far : near).push(i)
-      key = Math.imul(key, 31) + i * 2 + +simple | 0
+      const level = d < this.detail[0] ? 0 : d < this.detail[1] ? 1 : 2
+      levels[level].push(i)
+      // in steps, so the buffers are not filled again every frame; the shader does the smooth part
+      const steps = Math.ceil(share(Math.max(1, d - 60), this.full) * 1.12 * 12)
+      this.keep[i] = Math.min(1, steps / 12)
+      key = Math.imul(key, 31) + i * 64 + steps * 4 + level | 0
     }
     if (key === this.key) return
     this.key = key
@@ -148,15 +155,14 @@ export class Props {
       for (const lod of lods) lod.count = 0
       const add = (chunks: number[], lod: Lod) => {
         for (const c of chunks) {
-          const from = starts[c], to = starts[c + 1]
+          const from = starts[c], to = from + Math.ceil((starts[c + 1] - from) * this.keep[c])
           if (from === to) continue
           ;(lod.place.array as Int16Array).set(place.subarray(from * PLACE, to * PLACE), lod.count * PLACE)
           ;(lod.misc.array as Uint8Array).set(misc.subarray(from * MISC, to * MISC), lod.count * MISC)
           lod.count += to - from
         }
       }
-      add(near, lods[0])
-      add(far, lods[lods.length - 1])
+      levels.forEach((chunks, level) => add(chunks, lods[Math.min(level, lods.length - 1)]))
       for (const { count, meshes, place: p, misc: m } of lods) {
         for (const a of [p, m]) { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = count > 0 }
         for (const mesh of meshes) { mesh.geometry.instanceCount = count; mesh.visible = count > 0 }

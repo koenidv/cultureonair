@@ -39,7 +39,7 @@ vec3 aerial(vec3 col, vec3 pos, vec3 cam, float amount){
   col = mix(col, HAZE, clamp(haze*amount, 0., .88));
   // a little film grain in the distance, where models and textures get simpler
   float grain = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))))-.5;
-  return col + grain*.035*smoothstep(300., 620., d)*smoothstep(1500., 800., d);
+  return col + grain*.035*smoothstep(420., 800., d)*smoothstep(1500., 800., d);
 }
 vec3 aerial(vec3 col, vec3 pos, vec3 cam){ return aerial(col, pos, cam, 1.); }
 `
