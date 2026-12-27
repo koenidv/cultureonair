@@ -145,8 +145,8 @@ export class UI {
   start() {
     this.resume()
     this.say(this.touch
-      ? "Hey, I'm your ATC! Let's explore what the world listens to!"
-      : "Hey, I'm your ATC! Fly with <b>WASD</b>, climb with <b>Space</b>, and hold <b>Shift</b> for turbo. Let's explore what the world listens to!",
+      ? 'Use the stick to fly around the world and hear what everyone is listening to!'
+      : 'Use <b>WASD</b> to fly around the world and hear what everyone is listening to!',
     { waving: true, seconds: 7, toggle: false })
   }
 
