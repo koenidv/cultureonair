@@ -2,6 +2,8 @@
 
 Explore what the world is listening to. In a tiny helicopter.
 
+**[Play it in your browser](https://koeni.dev/projects/cultureonair/)**
+
 culture/on/air is a small game. You fly a toy helicopter around a cartoon Earth, and the country below you is "on air": a light curtain rises along its border and a radio host introduces what people there are listening to. The music comes from Deezer's national playlists, as 30-second previews. Cross a border and the station changes.
 
 There are two versions of the game in this repository.

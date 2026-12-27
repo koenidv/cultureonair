@@ -15,7 +15,7 @@ export class Curator {
   constructor(private canvas: HTMLCanvasElement, small: boolean) {
     this.pen = canvas.getContext('2d')!
     for (const clip of Object.keys(FRAMES) as Clip[]) {
-      fetch(`./img/curator/${clip}${small ? '_s' : ''}.webp`).then((r) => r.blob())
+      fetch(`${import.meta.env.BASE_URL}img/curator/${clip}${small ? '_s' : ''}.webp`).then((r) => r.blob())
         .then((b) => createImageBitmap(b)) // decoded off the main thread, the first hello should not stutter
         .then((b) => { this.sheets[clip] = b }).catch(console.warn)
     }

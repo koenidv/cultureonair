@@ -28,13 +28,13 @@ async function boot() {
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace // shaders already write display colours
   const small = ui.touch || renderer.capabilities.maxTextureSize < 4096
 
-  const bin = (name: string) => fetch(`./planet/${name}`).then((r) => {
+  const bin = (name: string) => fetch(`${import.meta.env.BASE_URL}planet/${name}`).then((r) => {
     if (!r.ok) throw new Error(`${name}: ${r.status}`)
     return r.arrayBuffer()
   })
   const loader = new THREE.TextureLoader()
   const map = async (name: string) => {
-    const t = await loader.loadAsync(`./planet/${name}${small ? '_2k' : ''}.webp`)
+    const t = await loader.loadAsync(`${import.meta.env.BASE_URL}planet/${name}${small ? '_2k' : ''}.webp`)
     t.colorSpace = THREE.NoColorSpace
     t.wrapS = THREE.RepeatWrapping
     t.anisotropy = Math.min(small ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
