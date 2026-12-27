@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import type { Flight } from './flight'
 
-const COUNT = 80, AHEAD = 60, BEHIND = 34
-const SHUTTER = 0.15 // seconds of flight each streak spans
+const COUNT = 64, AHEAD = 46, BEHIND = 26, REACH = 34
+const SHUTTER = 0.15 // seconds of travel each streak spans
 
 /**
- * Air streaming past the helicopter: straight back along its nose, at the speed it really flies. True motion blur would
- * also smear sideways while the camera swings through a turn. That is correct, but reads as wind from the side.
+ * Still air that the helicopter flies through. Motes hang in the world and never turn with her; each is drawn as a streak
+ * along the relative wind, which blows against her direction of travel. In a turn that is not where the nose points:
+ * momentum carries her on along the old course, so the wind meets her from the outside of the curve.
  */
 export class Wind {
   readonly mesh: THREE.Mesh
@@ -16,8 +17,10 @@ export class Wind {
   private alpha = new THREE.InstancedBufferAttribute(new Float32Array(COUNT), 1)
   private width = { value: 0.3 }
   private active = false
-  private matrix = new THREE.Matrix4()
   private p = new THREE.Vector3()
+  private course = new THREE.Vector3()
+  private x = new THREE.Vector3()
+  private y = new THREE.Vector3()
 
   constructor() {
     const g = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(1, 1)
@@ -44,29 +47,35 @@ export class Wind {
   }
 
   /** `view` maps world to camera space, without the camera's shake. */
-  update(dt: number, flight: Flight, view: THREE.Matrix4) {
+  update(flight: Flight, view: THREE.Matrix4) {
     this.mesh.visible = flight.boost > 0.02
     if (!this.mesh.visible) { this.active = false; return }
-    // Motes live in the upright frame of the helicopter, which follows its heading but not its banking.
-    const toCamera = this.matrix.multiplyMatrices(view, flight.object.matrixWorld)
-    const step = Math.max(flight.speed, 0) * dt, length = Math.max(flight.speed, 0) * SHUTTER
+    const { course, x, y, p } = this, at = flight.object.position, speed = flight.velocity.length()
+    if (speed > 1) course.copy(flight.velocity).divideScalar(speed)
+    x.crossVectors(course, flight.up).normalize()
+    y.crossVectors(x, course)
     this.motes.forEach((mote, i) => {
-      if (!this.active) this.place(mote, -AHEAD + Math.random() * (AHEAD + BEHIND))
-      mote.z += step
-      if (mote.z > BEHIND) this.place(mote, -AHEAD + (mote.z - BEHIND) % 10)
-      const p = this.p, fade = Math.min(1, (mote.z + AHEAD) / 22, (BEHIND - mote.z) / 20)
+      if (!this.active) this.place(mote, at, Math.random() * (AHEAD + BEHIND) - BEHIND)
+      p.copy(mote).sub(at)
+      let ahead = p.dot(course), off = Math.hypot(p.dot(x), p.dot(y))
+      if (ahead < -BEHIND || ahead > AHEAD + 8 || off > REACH) {
+        this.place(mote, at, AHEAD - Math.random() * 8)
+        p.copy(mote).sub(at)
+        ahead = p.dot(course); off = Math.hypot(p.dot(x), p.dot(y))
+      }
+      const fade = Math.min(1, (AHEAD - ahead) / 16, (ahead + BEHIND) / 16, (REACH - off) / 8)
       this.alpha.setX(i, Math.max(0, fade) * flight.boost)
-      p.copy(mote).applyMatrix4(toCamera); this.now.setXYZ(i, p.x, p.y, p.z)
-      p.copy(mote).setZ(mote.z - length).applyMatrix4(toCamera); this.then.setXYZ(i, p.x, p.y, p.z)
+      p.copy(mote).applyMatrix4(view); this.now.setXYZ(i, p.x, p.y, p.z)
+      p.copy(mote).addScaledVector(course, speed * SHUTTER).applyMatrix4(view); this.then.setXYZ(i, p.x, p.y, p.z)
     })
     this.active = true
     this.width.value = 0.3 + 0.2 * flight.kick
     this.now.needsUpdate = this.then.needsUpdate = this.alpha.needsUpdate = true
   }
 
-  /** Somewhere in a ring around the flight path. */
-  private place(mote: THREE.Vector3, z: number) {
-    const a = Math.random() * Math.PI * 2, r = 5 + 23 * Math.random()
-    mote.set(Math.cos(a) * r, Math.sin(a) * r * 0.7, z)
+  /** Somewhere in a ring around the course, `ahead` of the helicopter. */
+  private place(mote: THREE.Vector3, at: THREE.Vector3, ahead: number) {
+    const a = Math.random() * Math.PI * 2, r = 5 + 21 * Math.random()
+    mote.copy(at).addScaledVector(this.course, ahead).addScaledVector(this.x, Math.cos(a) * r).addScaledVector(this.y, Math.sin(a) * r * 0.7)
   }
 }

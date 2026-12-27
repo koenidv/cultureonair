@@ -19,7 +19,8 @@ export class Flight {
   /** Decays from 1 after the moment of ignition. */
   kick = 0
   onBoost: () => void = () => {}
-  private velocity = new THREE.Vector3()
+  /** World space, tangent to the globe. Lags behind the nose in turns. */
+  readonly velocity = new THREE.Vector3()
   private pitch = 0
   private bank = 0
   private yaw = 0

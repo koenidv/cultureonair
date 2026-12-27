@@ -131,7 +131,7 @@ async function boot() {
     flight.update(dt, input.controls)
     chase.update(dt, flight, input.dragging)
     flight.object.updateMatrixWorld()
-    wind.update(dt, flight, chase.steady)
+    wind.update(flight, chase.steady)
     flight.setScale(chase.view === 'map' ? 2.1 : 1, dt)
     key.set(-0.95, 0.35, 0.75).applyQuaternion(chase.camera.quaternion)
     key.addScaledVector(flight.up, -key.dot(flight.up)).normalize()
