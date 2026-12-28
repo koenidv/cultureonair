@@ -3,6 +3,9 @@ import type { Country } from './countries'
 export type Song = { id: number; title: string; artist: string; cover: string; preview: string; link: string }
 export type Station = { country: Country; playlist: string; link: string; songs: Song[]; spare: Song[] }
 
+/** Where a station's songs came from. Anything but `playlist` means the id in countries.json needs a look. */
+export type Source = 'playlist' | 'search' | 'worldwide' | 'silent'
+
 const WORLDWIDE = '3155776842'
 const LIST_SIZE = 6
 const FRESH = 5 * 60_000 // preview links are signed and expire
@@ -36,15 +39,15 @@ async function playlist(id: string) {
   return { playlist: p.title, link: `https://www.deezer.com/playlist/${id}`, songs }
 }
 
-async function find(country: Country) {
-  try { return await playlist(country.p_id) } catch (e) { console.warn(country.c_name, e) }
+async function find(country: Country): Promise<Awaited<ReturnType<typeof playlist>> & { source: Source }> {
+  try { return { ...await playlist(country.p_id), source: 'playlist' } } catch (e) { console.warn(country.c_name, e) }
   try {
     const { data } = await deezer<{ data: { id: number; title: string }[] }>(`search/playlist?q=${encodeURIComponent(`Top 100 ${country.c_name}`)}`)
     const name = country.c_name.toLowerCase()
     const hit = data.find((d) => /top/i.test(d.title) && d.title.toLowerCase().includes(name)) ?? data[0]
-    if (hit) return await playlist(String(hit.id))
+    if (hit) return { ...await playlist(String(hit.id)), source: 'search' }
   } catch (e) { console.warn(country.c_name, e) }
-  return playlist(WORLDWIDE)
+  return { ...await playlist(WORLDWIDE), source: 'worldwide' }
 }
 
 export class Radio {
@@ -53,8 +56,13 @@ export class Radio {
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'silent' = 'idle'
   muted = false
   onChange: () => void = () => {}
+  /** Called once per station, when its first song plays or it turns out to have none. */
+  onStation: (country: Country, source: Source) => void = () => {}
+  /** Ids of all songs that have played. */
+  readonly heard = new Set<number>()
+  private source: Source | null = null
   private audio = new Audio()
-  private cache = new Map<string, { at: number; load: ReturnType<typeof playlist> }>()
+  private cache = new Map<string, { at: number; load: ReturnType<typeof find> }>()
   private ctx: AudioContext | null = null
   private wanted = ''
   private failures = 0
@@ -68,12 +76,18 @@ export class Radio {
   constructor() {
     this.audio.preload = 'auto'
     this.audio.addEventListener('ended', () => this.step(1))
-    this.audio.addEventListener('playing', () => { this.failures = 0; this.set('playing') })
+    this.audio.addEventListener('playing', () => { this.failures = 0; this.set('playing'); this.settle() })
     this.audio.addEventListener('error', () => this.skipBroken())
   }
 
   get song() { return this.station?.songs[this.index] ?? null }
   get progress() { return this.audio.duration ? this.audio.currentTime / this.audio.duration : 0 }
+
+  private settle() {
+    if (this.song && this.state === 'playing') this.heard.add(this.song.id)
+    if (this.source && this.station) this.onStation(this.station.country, this.state === 'silent' ? 'silent' : this.source)
+    this.source = null
+  }
 
   /** Call from a user gesture, browsers block sound before that. */
   unlock() { this.ctx ??= new AudioContext(); void this.ctx.resume() }
@@ -89,13 +103,15 @@ export class Radio {
 
   async tune(country: Country) {
     this.wanted = country.c_id
+    this.source = null
     this.set('loading')
     this.fadeTo(0, 350)
     this.static()
     try {
-      const { playlist, link, songs } = await this.prepare(country)
+      const { playlist, link, songs, source } = await this.prepare(country)
       if (this.wanted !== country.c_id) return
       this.station = { country, playlist, link, songs: songs.slice(0, LIST_SIZE), spare: songs.slice(LIST_SIZE) }
+      this.source = source
       this.failures = 0
       this.play(0)
     } catch (e) {
@@ -105,6 +121,7 @@ export class Radio {
       this.station = null
       this.index = -1
       this.set('silent')
+      this.onStation(country, 'silent')
     }
   }
 
@@ -153,7 +170,7 @@ export class Radio {
     const { songs, spare } = this.station
     songs.splice(this.index, 1)
     if (spare.length) songs.push(spare.shift()!)
-    if (++this.failures > 5 || !songs.length) { this.set('silent'); return }
+    if (++this.failures > 5 || !songs.length) { this.set('silent'); this.settle(); return }
     this.play(this.index % songs.length)
   }
 

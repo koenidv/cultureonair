@@ -91,7 +91,7 @@ export class UI {
         <div class="man"><canvas aria-hidden="true"></canvas></div>
       </aside>
 
-      <div class="touch" ${this.touch ? '' : 'hidden'}>
+      <div class="touch ph-no-capture" ${this.touch ? '' : 'hidden'}>
         <div class="stick"><i></i></div>
         <div class="lift"><button class="round" data-hold="up" aria-label="Climb">${ICON.up}</button>
         <button class="round" data-hold="down" aria-label="Sink">${ICON.down}</button></div>

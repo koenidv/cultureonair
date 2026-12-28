@@ -19,6 +19,9 @@ export class Resolution {
     return Math.min(devicePixelRatio, 2, most) * STEPS[this.step]
   }
 
+  /** Share of the full resolution in use, 1 when the device keeps up. */
+  get scale() { return STEPS[this.step] }
+
   /** Call once per frame, returns true when the resolution should change. */
   watch(seconds: number) {
     if (seconds > 0.25) { this.time = this.frames = 0; return false } // tab was hidden

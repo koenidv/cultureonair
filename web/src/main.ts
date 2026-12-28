@@ -12,6 +12,7 @@ import { Input } from './input'
 import { Radio } from './radio'
 import { UI } from './ui'
 import { Resolution } from './resolution'
+import { track } from './track'
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement
 const radio = new Radio()
@@ -20,7 +21,9 @@ const params = new URLSearchParams(location.search)
 
 boot().catch((e) => {
   console.error(e)
-  ui.fail(canvas.getContext('webgl2') ? 'Something broke, please reload' : 'This needs a browser with WebGL 2')
+  const webgl = !!canvas.getContext('webgl2')
+  ui.fail(webgl ? 'Something broke, please reload' : 'This needs a browser with WebGL 2')
+  track('failed', { reason: webgl ? 'error' : 'no_webgl2', message: String(e).slice(0, 200), touch: ui.touch })
 })
 
 async function boot() {
@@ -56,10 +59,17 @@ async function boot() {
   const chase = new ChaseCamera(flight), notes = new Notes(), wind = new Wind(), grid = new ChunkGrid()
   scene.add(createSky(), terrain.group, borders.group, scenery.group, clouds.group, flight.object, notes.group, wind.mesh)
 
+  // --- what gets reported about a visit ---
+  const visit = { seconds: 0, reported: 0, countries: new Set<string>(), turbo: false, map: false }
+  const toggleView = () => {
+    chase.toggle()
+    if (chase.view === 'map') visit.map = true
+  }
+
   const input = new Input(canvas)
   input.onDrag = (dx) => chase.orbit(dx)
   input.actions.Enter = () => ui.onStart()
-  input.actions.KeyV = () => { if (input.enabled) chase.toggle() }
+  input.actions.KeyV = () => { if (input.enabled) toggleView() }
   input.actions.KeyM = input.actions.KeyV
   input.actions.KeyX = () => { if (input.enabled) radio.mute() }
   input.actions.KeyP = () => { if (input.enabled) radio.toggle() }
@@ -71,8 +81,10 @@ async function boot() {
   // --- which country are we over, and which one is on air ---
   let hovered = 0, tuned = 0
   const byId = (id: number): Country => COUNTRIES[id - 1]
-  const tune = (id: number) => {
+  let how: 'start' | 'auto' | 'manual' = 'start'
+  const tune = (id: number, by: typeof how) => {
     tuned = id
+    how = by
     terrain.select(id)
     borders.select(id, flight.up)
     ui.tuned(byId(id))
@@ -83,11 +95,17 @@ async function boot() {
     if (!id || id === hovered || !byId(id)) return
     hovered = id
     if (id === tuned) return ui.cancel()
-    if (ui.offer(byId(id), () => { if (hovered === id) tune(id) })) radio.prepare(byId(id)).catch(() => {})
+    const auto = ui.offer(byId(id), () => { if (hovered === id) tune(id, auto ? 'auto' : 'manual') })
+    if (auto) radio.prepare(byId(id)).catch(() => {})
   }
 
-  flight.onBoost = () => radio.ignite()
-  ui.onView = () => chase.toggle()
+  radio.onStation = (country, source) => {
+    if (source !== 'silent') visit.countries.add(country.c_id)
+    track('station', { country: country.c_name, country_id: country.c_id, how, source })
+  }
+
+  flight.onBoost = () => { visit.turbo = true; radio.ignite() }
+  ui.onView = toggleView
   ui.onStart = () => {
     if (input.enabled) return
     radio.unlock()
@@ -95,8 +113,9 @@ async function boot() {
     input.enabled = true
     if (tuned) { ui.resume(); radio.release(); return }
     ui.start()
+    track('started', { waited_s: Math.round((performance.now() - readyAt) / 1000), touch: ui.touch })
     hovered = countries.idAt(flight.coord) || 1
-    tune(hovered)
+    tune(hovered, 'start')
   }
 
   input.onEager = () => ui.onStart()
@@ -120,9 +139,21 @@ async function boot() {
   addEventListener('resize', resize)
   resize()
 
+  // Phones often never say goodbye, so this reports every time the page is hidden. Totals only grow: the last one counts.
+  const report = () => {
+    if (visit.seconds - visit.reported < 1) return
+    visit.reported = visit.seconds
+    track('flight', {
+      seconds: Math.round(visit.seconds), countries: visit.countries.size, songs: radio.heard.size,
+      turbo: visit.turbo, map: visit.map, resolution: resolution.scale, touch: ui.touch,
+    }, true)
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) report() })
+  addEventListener('pagehide', report)
+
   // The key light follows the camera from behind its left shoulder, so it is a bright morning wherever you fly.
   const side = new THREE.Vector3(), key = new THREE.Vector3()
-  let last = performance.now()
+  let last = performance.now(), readyAt = 0
   const frame = (now: number) => {
     const raw = (now - last) / 1000, dt = Math.min(raw, 0.05)
     last = now
@@ -137,7 +168,7 @@ async function boot() {
     key.addScaledVector(flight.up, -key.dot(flight.up)).normalize()
     side.lerp(key, side.lengthSq() ? ease(0.9, dt) : 1).addScaledVector(flight.up, -side.dot(flight.up)).normalize()
     shared.uSun.value.copy(flight.up).multiplyScalar(0.95).add(side).normalize()
-    if (input.enabled) watchBorders()
+    if (input.enabled) { visit.seconds += Math.min(raw, 1); watchBorders() }
     grid.update(chase.camera)
     terrain.update(grid, dt, flight.elevation, radio.state === 'playing' ? 1 : 0)
     scenery.update(grid)
@@ -153,5 +184,7 @@ async function boot() {
   last = performance.now()
   renderer.setAnimationLoop(frame)
   ui.ready()
+  readyAt = performance.now()
+  track('ready', { load_ms: Math.round(readyAt), touch: ui.touch })
   if (import.meta.env.DEV) Object.assign(window, { game: { flight, chase, radio, renderer, scene, input, tune } })
 }
