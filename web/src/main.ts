@@ -146,9 +146,8 @@ async function boot() {
     radio.wind(flight.boost)
     notes.update(dt, radio.state === 'playing', flight.object, flight.up)
     ui.frame(flight.heading, hovered ? byId(hovered).c_name : '')
+    if (resolution.watch(raw)) resize() // clears the canvas, so it has to come before drawing
     renderer.render(scene, chase.camera)
-
-    if (resolution.watch(raw)) resize()
   }
   await renderer.compileAsync(scene, chase.camera) // no hiccups when something appears for the first time
   last = performance.now()

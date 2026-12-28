@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { crags, slopeTexture } from './shaders'
 import { chunkOf, CHUNKS, type ChunkGrid, HEIGHT_MAX, RADIUS, shared, toDirection } from './world'
 
 const LAND = 1 // flags: 0 coast, 1 land border, 2 land border drawn by the neighbour
@@ -76,11 +77,12 @@ function tiles(g: THREE.BufferGeometry) {
   })
 }
 
-const ground = /* glsl */ `
+const ground = /* glsl */ `${crags}
 uniform sampler2D uShape;
 float groundAt(vec3 d){
   vec2 uv = vec2(atan(d.x,d.z)/6.28318530718+.5, asin(clamp(d.y,-1.,1.))/3.14159265359+.5);
-  float g = max(textureLod(uShape,uv,0.).g*2.-1.,0.); return g*g*${HEIGHT_MAX.toFixed(1)};
+  float g = max(textureLod(uShape,uv,0.).g*2.-1.,0.); float h = g*g*${HEIGHT_MAX.toFixed(1)};
+  return h + carve(d*${RADIUS.toFixed(1)}, h, distance(cameraPosition, d*(${RADIUS.toFixed(1)}+h)));
 }
 float horizon(vec3 p){ return smoothstep(-.02,.10,dot(normalize(p),normalize(cameraPosition-p))); }`
 
@@ -104,7 +106,7 @@ export class Borders {
       o += n
     })
 
-    this.uniforms = { ...shared, uShape: { value: shape }, uAge: { value: 99 }, uOrigin: { value: new THREE.Vector3(0, 1, 0) } }
+    this.uniforms = { ...shared, uShape: { value: shape }, uSlopes: { value: slopeTexture() }, uAge: { value: 99 }, uOrigin: { value: new THREE.Vector3(0, 1, 0) } }
     const common = { uniforms: this.uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -30 }
     const ribbonVertex = (width: string) => /* glsl */ `
       attribute vec3 aSide; attribute vec2 aInfo; ${ground}

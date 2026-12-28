@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { chunkOf, CHUNKS, ChunkGrid, FACES, HEIGHT_MAX, RADIUS, shared, toDirection } from './world'
-import { atmosphere, noise, noiseTexture } from './shaders'
+import { atmosphere, crags, FAR_CRAGS, noise, noiseTexture, slopeTexture } from './shaders'
 import type { CountryMap } from './countries'
 
 /** Chunks closer than `distance` get `cells`² quads. */
 const LODS = [
+  { distance: 210, cells: 96 },
   { distance: 430, cells: 64 },
   { distance: 760, cells: 36 },
   { distance: Infinity, cells: 12 },
@@ -16,13 +17,17 @@ in vec3 aGrid;                     // u, v in 0..1 and skirt flag
 in vec3 aN, aU, aV; in vec3 aCell; // face axes; u0, v0, size
 uniform sampler2D uShape;
 out vec3 vPos;
+${crags}
 const float QPI = .7853981634, PI = 3.14159265359;
 void main(){
   vec2 q = tan((aCell.xy + aGrid.xy*aCell.z)*QPI);
   vec3 dir = normalize(aN + aU*q.x + aV*q.y);
   vec2 uv = vec2(atan(dir.x, dir.z)/(2.*PI)+.5, asin(clamp(dir.y,-1.,1.))/PI+.5);
   float g = max(textureLod(uShape, uv, 0.).g*2.-1., 0.);
-  vec3 p = dir*(${RADIUS.toFixed(1)} + g*g*${HEIGHT_MAX.toFixed(1)} - aGrid.z*5.);
+  float h = g*g*${HEIGHT_MAX.toFixed(1)};
+  vec3 flatP = dir*${RADIUS.toFixed(1)};
+  h += carve(flatP, h, distance(cameraPosition, dir*(${RADIUS.toFixed(1)}+h)));
+  vec3 p = dir*(${RADIUS.toFixed(1)} + h - aGrid.z*5.);
   vPos = p;
   gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
 }`
@@ -40,6 +45,7 @@ uniform uint uSelected;
 const float PI = 3.14159265359;
 const float DEG = ${((RADIUS * Math.PI) / 180).toFixed(5)}; // world units per degree
 ${noise}
+${crags}
 ${atmosphere}
 
 // 1 inside the tuned country, filtered by hand because ids cannot be interpolated
@@ -64,9 +70,6 @@ void main(){
   vec2 dy = vec2(abs(gy.x)<abs(gy.y)?gy.x:gy.y, dFdy(uv.y));
   float soft = 1.+1.2*smoothstep(520., 950., dist)*smoothstep(1500., 800., dist); // distant ground is read from blurrier mip levels
   vec3 shape = textureGrad(uShape, uv, dx, dy).rgb;
-  vec3 relief = textureGrad(uRelief, uv, dx*soft, dy*soft).rgb;
-  vec3 land = textureGrad(uColor, uv, dx*soft, dy*soft).rgb;
-
   float px = length(fwidth(p));                     // world units per pixel
   float near = smoothstep(2.2, .5, px);             // fade fine detail with distance
   float coast = (shape.r*2.-1.)*1.5*DEG;            // signed distance to shore in units
@@ -83,6 +86,11 @@ void main(){
   // ---- land ----
   if (coast > -aa) {
   float n2 = vnoise(p*.42);
+  // Up close the maps are magnified: wobbling the lookup turns their blur into brush strokes.
+  vec2 at = uv;
+  if (near > 0.) at += (noise4(p*1.1).rg-.5)*near*vec2(.5/max(length(dir.xz),.1), 1.)*1.9/DEG/180.;
+  vec3 relief = textureGrad(uRelief, at, dx*soft, dy*soft).rgb;
+  vec3 land = textureGrad(uColor, at, dx*soft, dy*soft).rgb;
   vec3 ground = land;
   float patchy = smoothstep(.50-aa*.02, .53+aa*.02, n1);
   ground *= mix(.972, 1.03, patchy);                                   // big painterly patches
@@ -91,7 +99,34 @@ void main(){
   ground = mix(ground, ground*vec3(.77,.86,.82), relief.b*.55*(1.-near*.45));    // woodland floor
   vec2 slope = (relief.rg*255.-127.5)/127.5;
   slope *= step(.012, length(slope));
-  vec3 n = normalize(east*slope.x*1.35 + north*slope.y*1.35 + up*sqrt(max(1.-dot(slope,slope),.05)));
+  float steep = length(slope), upward = sqrt(max(1.-steep*steep,.05));
+  slope *= 1.35;
+  float height = max(shape.g*2.-1., 0.); height *= height*${HEIGHT_MAX.toFixed(1)};
+  float wild = max(rugged(height), smoothstep(.3,.6,steep)*.6*near);    // mountains and cliffs
+  float crest = 0.;
+  if (wild > .01) {
+    vec2 left = vec2(smoothstep(${FAR_CRAGS.toFixed(1)}, 300., dist), near);
+    vec4 ridge = ridges(p, left);
+    crest = ridge.w;
+    float fine = .5;
+    if (near > 0.) {
+      vec4 chips = slopes(p*1.3);
+      fine += chips.w*near;
+      ridge.xyz += chips.xyz*1.3*.28*near*smoothstep(.25,.6,steep);      // on rock only
+    }
+    slope -= clamp(vec2(dot(ridge.xyz, east), dot(ridge.xyz, north))*1.5, -1.6, 1.6)*wild*upward;
+    // bare rock on the steep parts, snow and grass hold on to the rest; both with a clean edge
+    float e = .03+aa*.12, rough = (fine-.5)*.35 + crest*.22+.03;
+    float white = smoothstep(.62,.97,land.b)*smoothstep(.7,.9,land.g);
+    vec3 stone = mix(vec3(.80,.69,.60), vec3(.70,.68,.74), white);
+    stone = mix(stone, land*vec3(.92,.84,.80), .45*(1.-white));
+    stone *= 1.+(near > 0. ? (smoothstep(.5-e,.5+e,vnoise(p*.9+height*.9))-.5)*.10*near : 0.); // strata
+    float bare = smoothstep(.5-e,.5+e, steep*.95 + rough*.6 - white*.12);
+    float snow = smoothstep(.5-e,.5+e, white*1.1 + rough - max(steep-.6,0.)*.45);
+    vec3 alpine = mix(mix(ground, stone, max(bare, smoothstep(.05,.3,white))), vec3(.965,.985,1.), snow);
+    ground = mix(ground, alpine, wild);
+  }
+  vec3 n = normalize(east*slope.x + north*slope.y + up*upward);
   float beach = smoothstep(2.1+aa, 2.1-aa, coast + (n2-.5)*1.4);
   ground = mix(ground, mix(vec3(1.,.925,.72), vec3(.93,.97,1.), ice), beach*smoothstep(8.,1.5,px));
   float wet = smoothstep(.75+aa,.75-aa,coast)*near;
@@ -102,6 +137,7 @@ void main(){
   float relative = d-flatD;                                             // hillshade against level ground
   lit = ground*mix(vec3(.60,.62,.86), vec3(1.), smoothstep(-.62,-.02,relative));
   lit *= 1.+max(relative,0.)*.38;
+  lit *= 1.-smoothstep(-.2,-1.,crest)*.16*wild;                          // gullies are a little darker
 
   // ---- the tuned country is lit a touch brighter, its outline is drawn by borders.ts ----
   if (uSelected > 0u) lit = mix(lit, lit*1.05+vec3(.045,.032,0.), tuned(uv)*(1.-ice));
@@ -197,17 +233,19 @@ function gridGeometry(cells: number) {
   return g
 }
 
-/** Which chunks have any land? Open sea is flat, so it gets by with the simplest grid. */
-function findLand(shape: THREE.Texture) {
+/** What is in each chunk? 0 is open sea, which gets by with the simplest grid, 1 land, 2 mountains, the only ones to need the finest. */
+function survey(shape: THREE.Texture) {
   const w = 1024, h = 512, land = new Uint8Array(6 * CHUNKS * CHUNKS), dir = new THREE.Vector3()
   const pen = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true })!
   pen.drawImage(shape.image as CanvasImageSource, 0, 0, w, h)
   const { data } = pen.getImageData(0, 0, w, h)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      if (data[(y * w + x) * 4 + 1] < 124) continue // green is the height, 128 is sea level
+      const height = data[(y * w + x) * 4 + 1] // 128 is sea level, 167 where rugged() begins
+      if (height < 124) continue
       toDirection({ lat: 90 - ((y + 0.5) / h) * 180, lon: ((x + 0.5) / w) * 360 - 180 }, dir)
-      land[chunkOf(dir.x, dir.y, dir.z)] = 1
+      const c = chunkOf(dir.x, dir.y, dir.z)
+      land[c] = Math.max(land[c], height > 160 ? 2 : 1)
     }
   return land
 }
@@ -230,6 +268,7 @@ export class Terrain {
         uShape: { value: maps.shape },
         uRelief: { value: maps.relief },
         uNoise: { value: noiseTexture() },
+        uSlopes: { value: slopeTexture() },
         uCountries: { value: countries.texture() },
         uSelected: { value: 0 },
         uPulse: { value: 99 },
@@ -237,7 +276,7 @@ export class Terrain {
         uSignal: { value: 0 },
       },
     })
-    this.land = findLand(maps.shape)
+    this.land = survey(maps.shape)
     const max = 6 * CHUNKS * CHUNKS
     this.meshes = LODS.map(({ cells }) => {
       const g = gridGeometry(small ? Math.ceil(cells * 0.65) : cells)
@@ -263,7 +302,7 @@ export class Terrain {
     u.uSignal.value += (signal - u.uSignal.value) * Math.min(1, dt * 2)
     const counts = LODS.map(() => 0)
     for (const i of [...grid.visible].sort((a, b) => grid.chunks[a].distance - grid.chunks[b].distance)) { // near to far
-      const c = grid.chunks[i], lod = this.land[i] ? LODS.findIndex((l) => c.distance < l.distance) : LODS.length - 1
+      const c = grid.chunks[i], lod = this.land[i] ? Math.max(2 - this.land[i], LODS.findIndex((l) => c.distance < l.distance)) : LODS.length - 1
       const a = this.meshes[lod].geometry.attributes as Record<string, THREE.InstancedBufferAttribute>
       const k = counts[lod]++
       FACES[c.face].forEach((v, j) => a[['aN', 'aU', 'aV'][j]].setXYZ(k, v.x, v.y, v.z))

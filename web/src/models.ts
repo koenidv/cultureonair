@@ -45,10 +45,10 @@ function conifer(sides = 8, far = false) {
     part(cone(0.62, 1.3), '#45b87b', { at: [0, 2.95, 0], tint: 1 }),
   ])
 }
-function broadleaf(detail = 1, far = false) {
+function broadleaf(detail = 1, far = false, crown = 1) {
   return merge([
-    part(new THREE.CylinderGeometry(0.15, 0.22, 1.1, far ? 3 : 6, 1, far), '#94613f', { at: [0, 0.5, 0] }),
-    part(ball(), '#4fb85c', { at: [0, 1.8, 0], scale: [1.15, 1.02, 1.15], tint: 1 }),
+    part(new THREE.CylinderGeometry(0.15, 0.22, 1.1, far ? 3 : crown > 1 ? 10 : 6, 1, far), '#94613f', { at: [0, 0.5, 0] }),
+    part(ball(crown), '#4fb85c', { at: [0, 1.8, 0], scale: [1.15, 1.02, 1.15], tint: 1 }),
     part(ball(detail), '#5fc763', { at: [0.55, 2.25, 0.25], scale: 0.68, tint: 1 }),
     part(ball(detail), '#46ad57', { at: [-0.6, 1.65, 0.35], scale: 0.66, tint: 1 }),
   ])
@@ -107,10 +107,10 @@ function tower() {
   return merge(parts)
 }
 
-/** Same order as the type ids written by tools/build_planet.py. The later models, if any, stand in from far away. */
+/** Same order as the type ids written by tools/build_planet.py. The first model is for close-ups, later ones, if any, stand in from further away. */
 export const PROPS = [
-  [conifer(), conifer(6, true), speck(new THREE.ConeGeometry(1.05, 3.2, 5, 1, true), 2, '#38a970')],
-  [broadleaf(), broadleaf(0, true), speck(ball(0), 1.8, '#52ba5c', 1.3)], [palm()], [cactus()], [house()], [tower()],
+  [conifer(12), conifer(), conifer(6, true), speck(new THREE.ConeGeometry(1.05, 3.2, 5, 1, true), 2, '#38a970')],
+  [broadleaf(1, false, 2), broadleaf(), broadleaf(0, true), speck(ball(0), 1.8, '#52ba5c', 1.3)], [palm()], [cactus()], [house()], [tower()],
 ]
 
 export function cloudPuff(seed: number) {

@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 import { chunkOf, ChunkGrid, CHUNKS, clamp, HEIGHT_MAX, RADIUS, shared } from './world'
 import { cloudPuff, PROPS } from './models'
-import { atmosphere, toy } from './shaders'
+import { atmosphere, crags, slopeTexture, toy } from './shaders'
 
 /** Beyond each DETAIL distance props use their next simpler model. Beyond FULL they gradually thin out, and those that stay get bigger to make up for it. */
-const FULL = 380, DETAIL = [480, 720]
+const FULL = 380, DETAIL = [200, 480, 720]
 const share = (distance: number, full: number) => Math.min(1, (full / distance) ** 1.3)
 /** Values per instance: x, y, z, height as int16 and scale, seed, rank as uint8. The lower its rank, the longer a prop stays. */
 const PLACE = 4, MISC = 4
@@ -17,7 +17,9 @@ mat3 basis(vec3 up, float a){
   return mat3(t*c+b*s, up, b*c-t*s);
 }`
 
-const unpack = /* glsl */ `attribute vec4 aPlace, aPacked; vec3 misc(){ return vec3(aPacked.x*(255./128.), aPacked.y, aPacked.y*40.); }
+const unpack = /* glsl */ `${crags}
+float groundAt(vec3 up, float w){ float h = w*${HEIGHT_MAX.toFixed(1)}; return h + carve(up*${RADIUS.toFixed(1)}, h, distance(cameraPosition, up*(${RADIUS.toFixed(1)}+h))); }
+attribute vec4 aPlace, aPacked; vec3 misc(){ return vec3(aPacked.x*(255./128.), aPacked.y, aPacked.y*40.); }
 float thin(float d, float full){ float keep = min(1., pow(full/d, 1.3)); return smoothstep(0., .12, keep*1.12-aPacked.z)*pow(keep, -.38); }`
 
 type Lod = { count: number; meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; place: THREE.InstancedBufferAttribute; misc: THREE.InstancedBufferAttribute }
@@ -43,7 +45,7 @@ export class Props {
       lists[type][chunkOf(view.getInt16(o, true), view.getInt16(o + 2, true), view.getInt16(o + 4, true))].push(i)
     }
     const material = new THREE.ShaderMaterial({
-      uniforms: { ...shared },
+      uniforms: { ...shared, uSlopes: { value: slopeTexture() } },
       vertexShader: /* glsl */ `
         attribute vec4 aColor; ${unpack}
         uniform float uTime; uniform vec3 uPlayer;
@@ -52,7 +54,7 @@ export class Props {
         vec3 pick(float s, vec3 a, vec3 b, vec3 c, vec3 d, vec3 e){ return s<.2?a:s<.4?b:s<.6?c:s<.8?d:e; }
         void main(){
           vec3 up = normalize(aPlace.xyz); vec3 aMisc = misc(); mat3 m = basis(up, aMisc.z);
-          vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w*${HEIGHT_MAX.toFixed(1)}-.08);
+          vec3 root = up*(${RADIUS.toFixed(1)}+groundAt(up, aPlace.w)-.08);
           float d = distance(cameraPosition, root);
           float grow = thin(d, ${full.toFixed(1)});
           vec3 q = position; float sway = aColor.a==1. ? 1. : 0.;
@@ -78,13 +80,13 @@ export class Props {
         }`,
     })
     const shadeMaterial = new THREE.ShaderMaterial({
-      uniforms: { ...shared }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
+      uniforms: { ...shared, uSlopes: { value: slopeTexture() } }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
       vertexShader: /* glsl */ `
         ${unpack} uniform vec3 uSun; varying vec2 vUv; varying float vA; ${place}
         void main(){
           vec3 up = normalize(aPlace.xyz); vec3 aMisc = misc(); mat3 m = basis(up, 0.);
           vec3 side = normalize(uSun-up*dot(uSun,up));
-          vec3 root = up*(${RADIUS.toFixed(1)}+aPlace.w*${HEIGHT_MAX.toFixed(1)}+.12);
+          vec3 root = up*(${RADIUS.toFixed(1)}+groundAt(up, aPlace.w)+.12);
           float d = distance(cameraPosition, root);
           float size = aMisc.x*thin(d, ${full.toFixed(1)});
           vA = clamp((${(full * 2).toFixed(1)}-d)/200., 0., 1.);
@@ -139,10 +141,10 @@ export class Props {
   /** Copies the chunks on screen into the instance buffers, but only when that set has changed. */
   update(grid: ChunkGrid) {
     let key = 17
-    const levels: number[][] = [[], [], []]
+    const levels: number[][] = [[], [], [], []]
     for (const i of grid.visible) {
       const d = grid.chunks[i].distance
-      const level = d < this.detail[0] ? 0 : d < this.detail[1] ? 1 : 2
+      const level = this.detail.filter((far) => d >= far).length
       levels[level].push(i)
       // in steps, so the buffers are not filled again every frame; the shader does the smooth part
       const steps = Math.ceil(share(Math.max(1, d - 60), this.full) * 1.12 * 12)
